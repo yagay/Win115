@@ -557,13 +557,13 @@
                                         Source="{x:Bind VideoUrl, Mode=OneWay}"
                                         Stretch="Uniform"
                                         ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}" />
-                                    <TextBlock
-                                        Grid.Column="1"
-                                        Margin="5,0,0,0"
-                                        VerticalAlignment="Center"
-                                        Text="{x:Bind Name, Mode=OneWay}"
-                                        TextTrimming="CharacterEllipsis"
-                                        TextWrapping="Wrap" />
+                                    <StackPanel Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center" Spacing="3">
+                                        <TextBlock Text="{x:Bind Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"/>
+                                        <StackPanel Visibility="{x:Bind WatchProgressVisibility, Mode=OneWay}" Spacing="2">
+                                            <TextBlock Text="{x:Bind WatchProgressText, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                            <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchProgressPercent, Mode=OneWay}" Visibility="{x:Bind WatchBarVisibility, Mode=OneWay}"/>
+                                        </StackPanel>
+                                    </StackPanel>
                                 </Grid>
                             </ItemContainer>
                         </DataTemplate>

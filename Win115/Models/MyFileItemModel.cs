@@ -21,6 +21,23 @@ namespace Win115.Models
         public string[] LabelNames { get; set; } = Array.Empty<string>();
 
         [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(WatchProgressText))]
+        [NotifyPropertyChangedFor(nameof(WatchProgressPercent))]
+        [NotifyPropertyChangedFor(nameof(WatchProgressVisibility))]
+        [NotifyPropertyChangedFor(nameof(WatchBarVisibility))]
+        public partial PlaybackCheckpoint? WatchProgress { get; set; }
+
+        public void RestoreWatchProgress(string account)
+        {
+            WatchProgress=PlaybackProgressStore.Read(account,PickCode);
+        }
+        private long WatchDuration=>WatchProgress?.Duration>0?WatchProgress.Duration:PlayLong??0;
+        public double WatchProgressPercent=>WatchProgress?.Completed==true?100:WatchDuration>0?Math.Clamp(100d*(WatchProgress?.Seconds??0)/WatchDuration,0,100):0;
+        public Visibility WatchProgressVisibility=>IsMedia&&WatchProgress is not null&&(WatchProgress.Seconds>0||WatchProgress.Completed)?Visibility.Visible:Visibility.Collapsed;
+        public Visibility WatchBarVisibility=>WatchProgressVisibility==Visibility.Visible&&(WatchDuration>0||WatchProgress?.Completed==true)?Visibility.Visible:Visibility.Collapsed;
+        public string WatchProgressText=>WatchProgress is null?"":WatchProgress.Completed?"已看完":WatchDuration>0?$"已播放 {WatchProgressPercent:0}% · {TimeSpan.FromSeconds(WatchProgress.Seconds):g}":$"已播放 {TimeSpan.FromSeconds(WatchProgress.Seconds):g}";
+
+        [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(ThumbImg))]
         public partial string? ThumbUrl { get; set; } = string.Empty;
 

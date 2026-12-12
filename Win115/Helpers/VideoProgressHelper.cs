@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using System.Threading;
 using Tanovo.ExtensionMethods;
 using Win115.Dtos;
 using Win115.Properties;
@@ -19,21 +20,24 @@ namespace Win115.Helpers
         /// 获取视频已记录的播放位置（秒）；没有记录或读取失败时返回 0。
         /// </summary>
         public static async Task<long> GetProgressSecondsAsync(string pickCode)
+            => await ReadRemoteProgressAsync(pickCode,CancellationToken.None)??0;
+
+        public static async Task<long?> ReadRemoteProgressAsync(string pickCode,CancellationToken token)
         {
             if (pickCode.IsBlank())
             {
-                return 0;
+                return null;
             }
 
             try
             {
                 var request = new RestRequest(ApiResource.OpenVideoHistory);
                 request.AddQueryParameter("pick_code", pickCode);
-                var response = await App.ProApiClient.GetAsync(request);
+                var response = await App.ProApiClient.GetAsync(request,token);
                 if (!response.IsSuccessful || response.Content.IsBlank())
                 {
                     await LogHelper.Error($"获取视频播放进度失败：{response.StatusCode} {response.ErrorMessage}");
-                    return 0;
+                    return null;
                 }
 
                 // 接口在没有记录时 data 为空数组，有记录时为对象，两种结构都要兼容
@@ -43,7 +47,7 @@ namespace Win115.Helpers
                     if (arrayDto is null || !arrayDto.State)
                     {
                         await LogHelper.Error($"获取视频播放进度失败：{arrayDto?.Code} {arrayDto?.Message}");
-                        return 0;
+                        return null;
                     }
 
                     // 正常情况下只有一条记录；若返回多条则取最近添加的一条
@@ -58,16 +62,17 @@ namespace Win115.Helpers
                     if (objectDto is null || !objectDto.State)
                     {
                         await LogHelper.Error($"获取视频播放进度失败：{objectDto?.Code} {objectDto?.Message}");
-                        return 0;
+                        return null;
                     }
 
                     return Math.Max(0, objectDto.Data?.Time ?? 0);
                 }
             }
+            catch (OperationCanceledException){return null;}
             catch (Exception ex)
             {
                 await LogHelper.Error(ex);
-                return 0;
+                return null;
             }
         }
 

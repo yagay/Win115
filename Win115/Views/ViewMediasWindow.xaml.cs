@@ -86,12 +86,15 @@ namespace Win115.Views
         /// <summary>
         /// 每 1 分钟上报一次当前视频的播放进度
         /// </summary>
-        private readonly DispatcherTimer _progressReportTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+        private readonly DispatcherTimer _progressReportTimer = new() { Interval = TimeSpan.FromSeconds(15) };
 
         /// <summary>
         /// 当前正在播放的视频提取码，用于上报播放进度
         /// </summary>
         private string? _currentPickCode;
+        private string _progressAccount="";
+        private long _lastLocalProgressTick;
+        private long _lastCloudProgressTick;
 
         /// <summary>
         /// 上一次上报的播放位置，避免重复上报相同进度
@@ -254,6 +257,9 @@ namespace Win115.Views
             }
 
             _currentPickCode = item.PickCode;
+            _progressAccount=_user?.UserId??"";
+            _lastLocalProgressTick=0;_lastCloudProgressTick=0;
+            item.RestoreWatchProgress(_progressAccount);
 
             // 字幕与播放地址并行加载，视频起播后字幕会立即生效
             _ = LoadSubtitleTracksAsync(item.PickCode!, subtitleVersion, token);
@@ -261,7 +267,7 @@ namespace Win115.Views
             string? videoUrl = null;
 
             // 播放进度与播放地址并行请求，避免读取进度拖慢起播
-            Task<long> progressTask = VideoProgressHelper.GetProgressSecondsAsync(item.PickCode!);
+            Task<long> progressTask=PlaybackProgressStore.ResumeAsync(_progressAccount,item.PickCode!,item.PlayLong??0,token);
 
             // 获取播放地址
             RestResponse? resPlay = null;
@@ -361,9 +367,10 @@ namespace Win115.Views
             }
 
             // 读取上次播放位置；读取失败时按 0 处理，不影响正常起播
-            long playTimeSeconds=0;
+            long playTimeSeconds=item.WatchProgress?.Completed==true?0:item.WatchProgress?.Seconds??0;
             try{playTimeSeconds=await progressTask.WaitAsync(TimeSpan.FromSeconds(2),token);}
             catch(TimeoutException){DiagnosticJournal.Record("player_history_timeout","video","warning");}
+            catch(Exception ex){DiagnosticJournal.Record("player_progress_error","video","warning",exception:ex);}
             catch(OperationCanceledException){return;}
             if (IsPlaybackSessionInvalid(token))
             {
@@ -385,6 +392,7 @@ namespace Win115.Views
                 playTimeSeconds = 0;
             }
 
+            item.RestoreWatchProgress(_progressAccount);
             _pendingSeekSeconds = playTimeSeconds;
             if (_pendingSeekSeconds > 0)
             {
@@ -1461,6 +1469,7 @@ namespace Win115.Views
             _playlist=items.Where(f=>f.IsMedia&&!string.IsNullOrWhiteSpace(f.PickCode)).DistinctBy(f=>f.Id).ToList();
             int existing=_playlist.FindIndex(f=>!string.IsNullOrEmpty(current.Id)&&f.Id==current.Id);
             if(existing>=0)_playlist[existing]=current;else _playlist.Insert(0,current);
+            foreach(var file in _playlist)file.RestoreWatchProgress(_user?.UserId??"");
             DiagnosticJournal.Record("player_playlist","player",count:_playlist.Count);
             _suppressPlaylistSelection=true;
             try{lv.ItemsSource=_playlist.ToList();}finally{_suppressPlaylistSelection=false;}
@@ -1971,6 +1980,8 @@ namespace Win115.Views
                     return;
                 }
 
+                if(!ReferenceEquals(sender,sc.MediaPlayer?.PlaybackSession))return;
+                if(state==MediaPlaybackState.Paused&&_progressTrackingEnabled&&!_isUserSeeking)ReportPlaybackProgress();
                 bool playing = state is MediaPlaybackState.Playing or MediaPlaybackState.Buffering or MediaPlaybackState.Opening;
                 _viewModel.UpdateUI(playing);
 
@@ -2116,13 +2127,14 @@ namespace Win115.Views
         /// <summary>
         /// 上报当前视频的播放进度；watchEnd 表示视频已播放完毕。
         /// </summary>
-        private void ReportPlaybackProgress(bool watchEnd = false, long? seconds = null)
+        private void ReportPlaybackProgress(bool watchEnd = false, long? seconds = null,bool periodic=false)
         {
             string? pickCode = _currentPickCode;
-            if (pickCode.IsBlank())
+            if (pickCode.IsBlank()||string.IsNullOrWhiteSpace(_progressAccount)||(!_progressTrackingEnabled&&!watchEnd))
             {
                 return;
             }
+            if(_user?.IsLogin!=true||_user.UserId!=_progressAccount)return;
 
             long progressSeconds = seconds ?? GetCurrentPlaybackSeconds();
             if (!watchEnd && progressSeconds <= 0)
@@ -2134,14 +2146,22 @@ namespace Win115.Views
             long durationSeconds = (long)_duration.TotalSeconds;
             bool atEnd = durationSeconds > 0 && progressSeconds >= durationSeconds - ResumeFinishedThresholdSeconds;
             bool effectiveWatchEnd = watchEnd || (_watchEndReported && atEnd);
-            if (progressSeconds == _lastReportedSeconds && effectiveWatchEnd == _watchEndReported)
+            long now=Environment.TickCount64;
+            var item=_viewModel.SelectedMediaItem;
+            var previous=PlaybackProgressStore.Read(_progressAccount,pickCode);
+            bool changed=previous is null||previous.Seconds!=progressSeconds||previous.Completed!=effectiveWatchEnd||previous.Duration!=durationSeconds;
+            if(changed)
             {
-                return;
+                previous=PlaybackProgressStore.SaveLocal(_progressAccount,pickCode!,progressSeconds,durationSeconds,effectiveWatchEnd);
+                _lastLocalProgressTick=now;
             }
-
-            _lastReportedSeconds = progressSeconds;
-            _watchEndReported = effectiveWatchEnd;
-            _ = VideoProgressHelper.SaveProgressAsync(pickCode!, progressSeconds, effectiveWatchEnd);
+            if(item is not null&&item.PickCode==pickCode)item.WatchProgress=previous;
+            _watchEndReported=effectiveWatchEnd;
+            if(previous?.Pending==true&&(!periodic||now-_lastCloudProgressTick>=60000))
+            {
+                _lastCloudProgressTick=now;_lastReportedSeconds=progressSeconds;
+                _=PlaybackProgressStore.SyncAsync(_progressAccount,pickCode!,previous);
+            }
         }
 
         /// <summary>
@@ -2183,7 +2203,7 @@ namespace Win115.Views
                 return;
             }
 
-            ReportPlaybackProgress();
+            ReportPlaybackProgress(periodic:true);
         }
 
         private void UpdateProgressUi(TimeSpan position, TimeSpan duration)

@@ -506,6 +506,10 @@
                                 Stretch="UniformToFill"
                                 Tag="{x:Bind}"
                                 Visibility="{x:Bind IsMediaVisibility, Mode=OneWay}" />
+                            <StackPanel Grid.RowSpan="2" VerticalAlignment="Bottom" Background="#B0000000" Visibility="{x:Bind WatchProgressVisibility, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind WatchProgressText, Mode=OneWay}" Foreground="White" FontSize="10" TextTrimming="CharacterEllipsis" Margin="3,0"/>
+                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchProgressPercent, Mode=OneWay}" Visibility="{x:Bind WatchBarVisibility, Mode=OneWay}" Height="3"/>
+                            </StackPanel>
                             <TextBlock
                                 Grid.Row="1"
                                 Margin="8,0,8,0"
@@ -571,7 +575,13 @@
                                     Stretch="Uniform"
                                     Tag="{x:Bind}"
                                     Visibility="{x:Bind IsMediaVisibility, Mode=OneWay}" />
-                                <TextBlock VerticalAlignment="Center" Text="{x:Bind Name, Mode=OneWay}" />
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind WatchProgressVisibility, Mode=OneWay}">
+                                        <ProgressBar Width="80" VerticalAlignment="Center" Minimum="0" Maximum="100" Value="{x:Bind WatchProgressPercent, Mode=OneWay}" Visibility="{x:Bind WatchBarVisibility, Mode=OneWay}"/>
+                                        <TextBlock Text="{x:Bind WatchProgressText, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                             <TextBlock
                                 HorizontalAlignment="Left"

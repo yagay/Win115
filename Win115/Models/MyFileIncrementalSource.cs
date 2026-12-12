@@ -86,7 +86,7 @@ namespace Win115.Models
                 throw new InvalidOperationException("文件列表读取失败");
             }
             if(_filter.Recursive&&dto.Cur.HasValue&&dto.Cur!=0)throw new InvalidOperationException("服务器未接受子目录范围");
-            return new RawPage(dto.Data.Select(f => new MyFileItemModel
+            var items=dto.Data.Select(f => new MyFileItemModel
             {
                 ParentId = f.PId,
                 Id = f.FId,
@@ -112,7 +112,9 @@ namespace Win115.Models
                 OriginalUrl = f.UO,
                 IsStarred = f.IsM=="1",
                 LabelNames = f.FL?.Select(l=>l.Name??"").ToArray()??Array.Empty<string>()
-            }).ToList(),dto.Count,dto.Offset);
+            }).ToList();
+            foreach(var item in items)if(item.IsMedia)item.RestoreWatchProgress(user.UserId);
+            return new RawPage(items,dto.Count,dto.Offset);
         }
     }
 }
