@@ -21,9 +21,11 @@ jobs:
         shell: pwsh
         run: |
           $publish = Join-Path $env:GITHUB_WORKSPACE 'artifacts\publish'
-          msbuild Win115/Win115.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:WindowsPackageType=None /p:AppxPackageSigningEnabled=false /p:SelfContained=true /p:WindowsAppSDKSelfContained=true /p:PublishReadyToRun=false /p:PublishTrimmed=false /p:PublishSingleFile=false "/p:PublishDir=$publish\" /m
+          msbuild Win115/Win115.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:WindowsPackageType=None /p:AppxPackage=false /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false /p:SelfContained=true /p:WindowsAppSDKSelfContained=true /p:PublishReadyToRun=false /p:PublishTrimmed=false /p:PublishSingleFile=false "/p:PublishDir=$publish/" /m /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { throw "Publish failed: $LASTEXITCODE" }
           if (!(Test-Path (Join-Path $publish 'Win115.exe'))) { throw 'Published Win115.exe not found' }
+          if (!(Test-Path (Join-Path $publish 'Win115.dll'))) { throw 'Published Win115.dll not found' }
+          if (!(Test-Path (Join-Path $publish 'coreclr.dll'))) { throw 'Self-contained .NET runtime missing' }
       - name: Locate or install Inno Setup
         shell: pwsh
         run: |
