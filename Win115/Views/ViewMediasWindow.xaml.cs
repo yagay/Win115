@@ -52,6 +52,12 @@ namespace Win115.Views
         private TimeSpan? _loopA,_loopB;
         private List<OpenVideoPlayDTO.VideoUrlItemDTO> _qualities=new();
         private List<MyFileItemModel> _playlist=new();
+        private readonly ObservableCollection<MyFileItemModel> _visiblePlaylist=new();
+        private FilteredFileCollection? _playlistSource;
+        private ScrollViewer? _playlistScroll;
+        private bool _playlistLoading,_playlistShuffled;
+        private string _playlistAccount="";
+        private long _lastPlaylistLoad;
         private readonly DispatcherTimer _holdTimer=new(){Interval=TimeSpan.FromMilliseconds(450)};
         private bool _holding,_pointerDown,_dragged;
         private Point _gestureStart;
@@ -424,7 +430,7 @@ namespace Win115.Views
             _suppressPlaylistSelection=true;
             try
             {
-                if(!lv.Items.Contains(item)){_playlist.Insert(0,item);lv.ItemsSource=_playlist.ToList();}
+                if(!lv.Items.Contains(item)){if(!_playlist.Contains(item))_playlist.Insert(0,item);_visiblePlaylist.Insert(0,item);}
                 lv.SelectedItem=item;
                 DiagnosticJournal.Record("player_initial_selection","player",code:lv.SelectedItem is null?0:1,count:lv.Items.Count);
                 if(lv.SelectedItem!=null)lv.ScrollIntoView(item);
@@ -477,6 +483,8 @@ namespace Win115.Views
             SaveVolumeSetting();
 
             _isClosed = true;
+            _playlistSource?.Cancel();
+            if(_playlistScroll is not null){_playlistScroll.ViewChanged-=PlaylistScroll_ViewChanged;_playlistScroll.RemoveHandler(UIElement.PointerWheelChangedEvent,new PointerEventHandler(PlaylistScroll_Wheel));}
             _holdTimer.Stop();_holdTimer.Tick-=HoldTimer_Tick;
             _appWindow.Changed -= AppWindow_Changed;
             rootGrid.Loaded -= RootGrid_Loaded;
@@ -537,6 +545,7 @@ namespace Win115.Views
             if (sv.IsPaneOpen)
             {
                 SetSubtitleDrawerOpen(false);
+                DispatcherQueue.TryEnqueue(()=>{HookPlaylistScroll();UpdatePlaylistStatus();});
             }
         }
 
@@ -1463,29 +1472,136 @@ namespace Win115.Views
                 EnsurePlaybackEvents();var player=sc.MediaPlayer!;sc.AutoPlay=false;player.AutoPlay=false;_pendingSeekSeconds=(long)position.TotalSeconds;sc.Source=MediaSource.CreateFromUri(new Uri(q.Url));qualityButton.Content=QualityName(q);
             }catch{await ShowMessageBar("画质切换失败，请重试。","播放",InfoBarSeverity.Warning);}finally{_qualityChanging=false;}
         }
-        internal void SetPlaylist(IEnumerable<MyFileItemModel> items,MyFileItemModel current)
+        internal void SetPlaylist(FilteredFileCollection source,MyFileItemModel current)
         {
-            _playlist=items.Where(f=>f.IsMedia&&!string.IsNullOrWhiteSpace(f.PickCode)).DistinctBy(f=>f.Id).ToList();
+            _playlistSource?.Cancel();
+            _playlistSource=source.ForkForPlaylist();
+            _playlistAccount=_user?.UserId??"";
+            _playlistShuffled=false;
+            _playlist=source.Where(f=>f.IsMedia&&!string.IsNullOrWhiteSpace(f.PickCode)).DistinctBy(f=>f.Id).ToList();
             int existing=_playlist.FindIndex(f=>!string.IsNullOrEmpty(current.Id)&&f.Id==current.Id);
             if(existing>=0)_playlist[existing]=current;else _playlist.Insert(0,current);
-            foreach(var file in _playlist)file.RestoreWatchProgress(_user?.UserId??"");
+            foreach(var file in _playlist)file.RestoreWatchProgress(_playlistAccount);
             DiagnosticJournal.Record("player_playlist","player",count:_playlist.Count);
-            _suppressPlaylistSelection=true;
-            try{lv.ItemsSource=_playlist.ToList();}finally{_suppressPlaylistSelection=false;}
+            lv.ItemsSource=_visiblePlaylist;
+            RebuildVisiblePlaylist();
+            UpdatePlaylistStatus();
         }
-        private void PlaylistSearch_Changed(object sender,TextChangedEventArgs e){if(_playlist.Count==0)return;var current=_viewModel.SelectedMediaItem;var text=playlistSearch.Text.Trim();var items=_playlist.Where(f=>string.IsNullOrEmpty(text)||(f.Name??"").Contains(text,StringComparison.OrdinalIgnoreCase)).ToList();if(current is not null&&!items.Contains(current))items.Insert(0,current);_suppressPlaylistSelection=true;lv.ItemsSource=items;lv.SelectedItem=current;_suppressPlaylistSelection=false;}
+        private bool PlaylistMatches(MyFileItemModel file)
+        {
+            var text=playlistSearch.Text.Trim();
+            return text.Length==0||(file.Name??"").Contains(text,StringComparison.OrdinalIgnoreCase);
+        }
+        private void RebuildVisiblePlaylist()
+        {
+            var current=_viewModel.SelectedMediaItem;
+            _suppressPlaylistSelection=true;
+            try
+            {
+                _visiblePlaylist.Clear();
+                foreach(var file in _playlist.Where(PlaylistMatches))_visiblePlaylist.Add(file);
+                if(current is not null&&!_visiblePlaylist.Contains(current))_visiblePlaylist.Insert(0,current);
+                lv.SelectedItem=current;
+            }
+            finally{_suppressPlaylistSelection=false;}
+        }
+        private void PlaylistSearch_Changed(object sender,TextChangedEventArgs e)
+        {
+            if(_playlist.Count==0)return;
+            RebuildVisiblePlaylist();UpdatePlaylistStatus();
+        }
+        private void UpdatePlaylistStatus()
+        {
+            if(playlistStatus is null||playlistLoadMore is null)return;
+            var source=_playlistSource;
+            playlistStatus.Text=$"视频 {_playlist.Count} 部 · "+(_playlistLoading?"正在加载…":source is null||source.IsComplete?"已加载完成":source.NeedsManualRetry?"可继续加载 / 重试":"滚动到底部加载更多");
+            playlistLoadMore.IsEnabled=!_playlistLoading&&source?.CanLoadMore==true;
+        }
+        private async Task<bool> LoadPlaylistPageAsync(bool explicitRequest)
+        {
+            var source=_playlistSource;
+            if(_isClosed||_playlistLoading||source is null||!source.CanLoadMore||_user?.IsLogin!=true||_user.UserId!=_playlistAccount)return false;
+            if(!explicitRequest&&source.NeedsManualRetry)return false;
+            _playlistLoading=true;UpdatePlaylistStatus();
+            try
+            {
+                var before=_playlist.Count;
+                for(int attempt=0;attempt<3&&source.CanLoadMore;attempt++)
+                {
+                    if(_isClosed||_user?.IsLogin!=true||_user.UserId!=_playlistAccount)break;
+                    if(attempt==0&&explicitRequest&&source.NeedsManualRetry)await source.LoadManualAsync();
+                    else if(source.CanAutoContinue)await source.LoadAutoAsync();
+                    else break;
+                    if(_isClosed||!ReferenceEquals(source,_playlistSource))return false;
+                    var known=_playlist.Select(f=>f.Id).ToHashSet();
+                    var fresh=source.Where(f=>f.IsMedia&&!string.IsNullOrWhiteSpace(f.PickCode)&&known.Add(f.Id)).ToList();
+                    if(_playlistShuffled)fresh=fresh.OrderBy(_=>Random.Shared.Next()).ToList();
+                    foreach(var file in fresh){file.RestoreWatchProgress(_playlistAccount);_playlist.Add(file);if(PlaylistMatches(file))_visiblePlaylist.Add(file);}
+                    if(fresh.Any(PlaylistMatches)||source.NeedsManualRetry||source.IsComplete)break;
+                }
+                DiagnosticJournal.Record("player_playlist_page","player",count:_playlist.Count-before,offset:source.RawCount);
+                return _playlist.Count>before;
+            }
+            finally{_playlistLoading=false;UpdatePlaylistStatus();}
+        }
+        private void Playlist_Loaded(object sender,RoutedEventArgs e)=>HookPlaylistScroll();
+        private void HookPlaylistScroll()
+        {
+            if(_playlistScroll is not null)return;
+            _playlistScroll=FindPlaylistScroll(lv);
+            if(_playlistScroll is null)return;
+            _playlistScroll.ViewChanged+=PlaylistScroll_ViewChanged;
+            _playlistScroll.AddHandler(UIElement.PointerWheelChangedEvent,new PointerEventHandler(PlaylistScroll_Wheel),true);
+        }
+        private static ScrollViewer? FindPlaylistScroll(DependencyObject node)
+        {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+            {
+                var child=VisualTreeHelper.GetChild(node,i);
+                if(child is ScrollViewer scroll)return scroll;
+                var nested=FindPlaylistScroll(child);if(nested is not null)return nested;
+            }
+            return null;
+        }
+        private async void PlaylistScroll_ViewChanged(object? sender,ScrollViewerViewChangedEventArgs e)
+        {
+            if(!e.IsIntermediate&&sender is ScrollViewer scroll)await TryPlaylistBottomAsync(scroll,false);
+        }
+        private async void PlaylistScroll_Wheel(object sender,PointerRoutedEventArgs e)
+        {
+            if(sender is ScrollViewer scroll&&e.GetCurrentPoint(scroll).Properties.MouseWheelDelta<0)await TryPlaylistBottomAsync(scroll,true);
+        }
+        private async Task TryPlaylistBottomAsync(ScrollViewer scroll,bool explicitRequest)
+        {
+            if(!sv.IsPaneOpen||scroll.ActualHeight<=0||scroll.ScrollableHeight-scroll.VerticalOffset>Math.Max(80,scroll.ViewportHeight*0.35))return;
+            var now=Environment.TickCount64;if(now-_lastPlaylistLoad<600||_playlistLoading)return;
+            _lastPlaylistLoad=now;
+            await LoadPlaylistPageAsync(explicitRequest);
+        }
+        private async void PlaylistLoadMore_Click(object sender,RoutedEventArgs e)=>await LoadPlaylistPageAsync(true);
         private void Previous_Click(object sender,RoutedEventArgs e)=>NavigatePlaylist(-1);
         private void Next_Click(object sender,RoutedEventArgs e)=>NavigatePlaylist(1);
         private async void NavigatePlaylist(int direction)
         {
             if(_isClosed)return;
-            var items=lv.Items.OfType<MyFileItemModel>().ToList();
             var current=_viewModel.SelectedMediaItem;
-            int index=items.FindIndex(f=>ReferenceEquals(f,current)||(!string.IsNullOrEmpty(current?.Id)&&f.Id==current.Id));
+            int version=_selectionVersion;
+            int index=_visiblePlaylist.IndexOf(current!);
+            if(index<0)return;
             int next=index+direction;
-            if(index>=0&&next>=0&&next<items.Count)await OpenVideoAsync(items[next]);
+            if(direction>0&&next>=_visiblePlaylist.Count)
+            {
+                await LoadPlaylistPageAsync(true);
+                if(_isClosed||version!=_selectionVersion)return;
+                index=_visiblePlaylist.IndexOf(current!);next=index+direction;
+            }
+            if(index>=0&&next>=0&&next<_visiblePlaylist.Count)await OpenVideoAsync(_visiblePlaylist[next]);
         }
-        private void Shuffle_Click(object sender,RoutedEventArgs e){var current=_viewModel.SelectedMediaItem;_playlist=_playlist.OrderBy(_=>Random.Shared.Next()).ToList();_suppressPlaylistSelection=true;lv.ItemsSource=_playlist.ToList();lv.SelectedItem=current;_suppressPlaylistSelection=false;}
+        private void Shuffle_Click(object sender,RoutedEventArgs e)
+        {
+            _playlistShuffled=true;_playlist=_playlist.OrderBy(_=>Random.Shared.Next()).ToList();
+            RebuildVisiblePlaylist();
+        }
         private void AutoNext_Click(object sender,RoutedEventArgs e){_autoNext=sender is ToggleMenuFlyoutItem t&&t.IsChecked;}
         private void GestureToggle_Click(object sender,RoutedEventArgs e){_gesturesEnabled=sender is ToggleMenuFlyoutItem t&&t.IsChecked;FinishGesture();}
         private void LoopA_Click(object sender,RoutedEventArgs e){_loopA=sc.MediaPlayer?.PlaybackSession.Position;_loopB=null;}

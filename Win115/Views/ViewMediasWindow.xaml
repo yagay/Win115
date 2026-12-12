@@ -530,14 +530,14 @@
                 </Border>
             </Grid>
             <SplitView.Pane>
-                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Margin="8" Spacing="6"><TextBox x:Name="playlistSearch" PlaceholderText="搜索已加载播放列表" TextChanged="PlaylistSearch_Changed"/><Button Content="随机排序" Click="Shuffle_Click"/></StackPanel>
+                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><StackPanel Margin="8" Spacing="6"><TextBox x:Name="playlistSearch" PlaceholderText="搜索播放列表" TextChanged="PlaylistSearch_Changed"/><Button Content="随机排序" Click="Shuffle_Click"/></StackPanel>
                 <ListView
                     x:Name="lv"
                     Grid.Row="1"
                     Grid.Column="1"
                     Margin="0,0,0,0"
                     Padding="0,8,0,8"
-                    SelectionChanged="lv_SelectionChanged"
+                    Loaded="Playlist_Loaded" SelectionChanged="lv_SelectionChanged"
                     SelectionMode="Single">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="m:MyFileItemModel">
@@ -569,6 +569,10 @@
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+                <StackPanel Grid.Row="2" Margin="8" Spacing="4">
+                    <TextBlock x:Name="playlistStatus" FontSize="12" TextWrapping="Wrap"/>
+                    <Button x:Name="playlistLoadMore" Content="加载更多 / 重试" Click="PlaylistLoadMore_Click" HorizontalAlignment="Stretch"/>
+                </StackPanel>
                 </Grid>
             </SplitView.Pane>
         </SplitView>

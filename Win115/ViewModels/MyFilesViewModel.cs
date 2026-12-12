@@ -112,7 +112,7 @@ namespace Win115.ViewModels
             if(!User.IsLogin)return;
             DiagnosticJournal.Record("filter_apply","filter",code:filter.Type,count:filter.Recursive?1:0);
             Filters=filter;SelectedFileItems.Clear();HasSelectedItems=false;IsCheckAll=false;
-            if(FileItems.SameSource(PathItems.Last().Id,SortDirection,SortField,filter)){FileItems.ApplyLocal(filter);return;}
+            if(FileItems.SameSource(PathItems.Last().Id,SortDirection,SortField,filter)){FileItems.ApplyLocal(filter);if(FileItems.CanAutoContinue&&FileItems.Count<20)await FileItems.LoadAutoAsync();return;}
             await RefreshFiles();
         }
 

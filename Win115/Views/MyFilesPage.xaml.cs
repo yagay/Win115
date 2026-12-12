@@ -65,6 +65,10 @@ namespace Win115.Views
         private readonly HashSet<ScrollViewer> _hookedScrollViewers = new();
 
         private DateTime _lastVisibleImageCheck;
+        private bool _scrollLoading;
+        private long _lastScrollLoad;
+        private FilteredFileCollection? _scrollSource;
+        private int _lastScrollRaw=-1;
 
         private static readonly TimeSpan VisibleImageCheckInterval = TimeSpan.FromMilliseconds(120);
 
@@ -78,6 +82,7 @@ namespace Win115.Views
         {
             HookFilesScrollViewer(iv);
             HookFilesScrollViewer(lv);
+            iv.Loaded+=FilesList_Loaded;lv.Loaded+=FilesList_Loaded;
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -164,8 +169,7 @@ namespace Win115.Views
                         using var scope=App.CreateScope();
                         var vm=scope.Resolve<ViewMediasViewModel>();
                         var vw=new ViewMediasWindow(vm);
-                        var playlist=viewModel.FileItems.Where(f=>f.IsMedia).ToList();
-                        vw.SetPlaylist(playlist,item);
+                        vw.SetPlaylist(viewModel.FileItems,item);
                         vw.Show();
                         await vw.OpenVideoAsync(item);
                     }
@@ -738,8 +742,9 @@ namespace Win115.Views
         /// 滚动时统一补检查一次：布局延迟会让一部分可见缩略图在 Loaded/EffectiveViewportChanged 时被判定为不可见，
         /// 这里在滚动过程中按实际位置把它们补上，避免可见区域一直空白
         /// </summary>
-        private void FilesScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+        private async void FilesScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
         {
+            if(!e.IsIntermediate&&sender is ScrollViewer scroll)await TryLoadAtBottomAsync(scroll,false);
             var now = DateTime.UtcNow;
             if (now - _lastVisibleImageCheck < VisibleImageCheckInterval)
             {
@@ -773,8 +778,28 @@ namespace Win115.Views
                 return;
             }
             scrollViewer.ViewChanged += FilesScrollViewer_ViewChanged;
+            scrollViewer.AddHandler(UIElement.PointerWheelChangedEvent,new PointerEventHandler(FilesScrollViewer_Wheel),true);
         }
 
+        private void FilesList_Loaded(object sender,RoutedEventArgs e){if(sender is DependencyObject root)HookFilesScrollViewer(root);}
+        private async void FilesScrollViewer_Wheel(object sender,PointerRoutedEventArgs e)
+        {
+            if(sender is ScrollViewer scroll&&e.GetCurrentPoint(scroll).Properties.MouseWheelDelta<0)await TryLoadAtBottomAsync(scroll,true);
+        }
+        private async Task TryLoadAtBottomAsync(ScrollViewer scroll,bool explicitScroll)
+        {
+            if(viewModel is null||_user?.IsLogin!=true||_scrollLoading||scroll.ActualHeight<=0)return;
+            var active=viewModel.IsListView?(DependencyObject)lv:iv;
+            if(!ReferenceEquals(scroll,FindDescendantScrollViewer(active)))return;
+            if(scroll.ScrollableHeight-scroll.VerticalOffset>Math.Max(100,scroll.ViewportHeight*0.35))return;
+            var source=viewModel.FileItems;
+            if(!source.CanLoadMore||source.NeedsManualRetry&&!explicitScroll)return;
+            var now=Environment.TickCount64;
+            if(ReferenceEquals(source,_scrollSource)&&(_lastScrollRaw==source.RawCount&&!explicitScroll||now-_lastScrollLoad<450))return;
+            _scrollSource=source;_lastScrollRaw=source.RawCount;_lastScrollLoad=now;_scrollLoading=true;
+            try{if(source.NeedsManualRetry)await source.LoadManualAsync();else await source.LoadAutoAsync();}
+            finally{_scrollLoading=false;}
+        }
         private static ScrollViewer? FindDescendantScrollViewer(DependencyObject root)
         {
             int count = VisualTreeHelper.GetChildrenCount(root);
