@@ -77,8 +77,11 @@ namespace Win115.Views
         private readonly AppWindow _appWindow;
         private AppWindowPresenterKind _restorePresenterKind = AppWindowPresenterKind.Overlapped;
         private bool _restoreMaximized;
-        private readonly DispatcherTimer _controlsIdleTimer = new() { Interval = TimeSpan.FromSeconds(5) };
-        private bool _pointerOverControls;
+        private readonly DispatcherTimer _controlsIdleTimer = new() { Interval = TimeSpan.FromSeconds(2.2) };
+        private readonly DispatcherTimer _singleTapTimer=new(){Interval=TimeSpan.FromMilliseconds(320)};
+        private bool _pointerOverControls,_minimalWindowControls;
+        private int _openControlMenus;
+        private bool UsesOverlayControls=>IsFullScreen||_appWindow.Presenter.Kind==AppWindowPresenterKind.CompactOverlay||_minimalWindowControls;
 
         /// <summary>
         /// 每 1 分钟上报一次当前视频的播放进度
@@ -133,8 +136,6 @@ namespace Win115.Views
         private double _videoContentWidth;
         private double _videoContentHeight;
         private DateTime _suppressControlsShowUntil;
-        private Point _lastPointerPosition;
-        private bool _hasLastPointerPosition;
 
         /// <summary>
         /// 是否正在从窗口模式切入全屏；用于忽略切换过程中杂散的 Presenter 变化事件
@@ -180,7 +181,11 @@ namespace Win115.Views
             rootGrid.SizeChanged += RootGrid_SizeChanged;
             sc.SizeChanged += Sc_SizeChanged;
             rootGrid.PointerMoved += RootGrid_PointerActivity;
-            rootGrid.PointerPressed += RootGrid_PointerPressed;
+            _singleTapTimer.Tick+=SingleTapTimer_Tick;
+            playbackControls.SizeChanged+=PlaybackControls_SizeChanged;
+            RegisterControlsMenu(qualityMenu);
+            RegisterControlsMenu(speedButton.Flyout);
+            RegisterControlsMenu(playerOptionsButton.Flyout);
             playbackControls.PointerEntered += PlaybackControls_PointerEntered;
             playbackControls.PointerExited += PlaybackControls_PointerExited;
             _controlsIdleTimer.Tick += ControlsIdleTimer_Tick;
@@ -430,11 +435,7 @@ namespace Win115.Views
         private void RootGrid_Loaded(object sender, RoutedEventArgs e)
         {
             rootGrid.Focus(FocusState.Programmatic);
-            // 首次打开不播放 Show 动画，避免 Offset/Translation 把控制栏钉到顶部
-            if (rootGrid.Resources["ShowControlsTransitions"] is ImplicitAnimationSet showAnimations)
-            {
-                Implicit.SetShowAnimations(playbackControls, showAnimations);
-            }
+            ApplyControlsLayout();
             ResetControlsIdleTimer();
             UpdateVideoContentRect();
         }
@@ -474,7 +475,8 @@ namespace Win115.Views
             rootGrid.SizeChanged -= RootGrid_SizeChanged;
             sc.SizeChanged -= Sc_SizeChanged;
             rootGrid.PointerMoved -= RootGrid_PointerActivity;
-            rootGrid.PointerPressed -= RootGrid_PointerPressed;
+            _singleTapTimer.Stop();_singleTapTimer.Tick-=SingleTapTimer_Tick;
+            playbackControls.SizeChanged-=PlaybackControls_SizeChanged;
             playbackControls.PointerEntered -= PlaybackControls_PointerEntered;
             playbackControls.PointerExited -= PlaybackControls_PointerExited;
             _controlsIdleTimer.Stop();
@@ -1381,7 +1383,8 @@ namespace Win115.Views
 
         private void VideoArea_DoubleTapped(object sender,DoubleTappedRoutedEventArgs e)
         {
-            if(_controlsLocked){ShowPlaybackControls();e.Handled=true;return;}
+            _singleTapTimer.Stop();
+            if(_controlsLocked){ShowPlaybackControls();ResetControlsIdleTimer();e.Handled=true;return;}
             if(!_gesturesEnabled){ToggleFullScreen();e.Handled=true;return;}
             if(_dragged||_holding)return;
             var fraction=e.GetPosition(videoHitArea).X/Math.Max(1,videoHitArea.ActualWidth);
@@ -1394,6 +1397,7 @@ namespace Win115.Views
         private void HoldTimer_Tick(object? sender,object e){_holdTimer.Stop();if(!_pointerDown||_dragged||_controlsLocked||!_gesturesEnabled||sc.MediaPlayer is null)return;_holding=true;sc.MediaPlayer.PlaybackSession.PlaybackRate=2;gestureHint.Text="2×";gestureHint.Visibility=Visibility.Visible;}
         private void GesturePressed(object sender,PointerRoutedEventArgs e)
         {
+            _singleTapTimer.Stop();_dragged=false;
             if(!_gesturesEnabled||_controlsLocked||sc.MediaPlayer is null)return;
             var point=e.GetCurrentPoint(videoHitArea);
             if(point.Properties.IsMiddleButtonPressed){ToggleFullScreen();e.Handled=true;return;}
@@ -1563,8 +1567,7 @@ namespace Win115.Views
             btn_fullscreen.Icon = new SymbolIcon(isFullScreen ? Symbol.BackToWindow : Symbol.FullScreen);
             ToolTipService.SetToolTip(btn_fullscreen, isFullScreen ? "退出全屏" : "全屏");
 
-            ShowPlaybackControls();
-            ResetControlsIdleTimer();
+            ApplyControlsLayout();
         }
 
         /// <summary>
@@ -1599,79 +1602,85 @@ namespace Win115.Views
             SetTitleBar(titleBar);
         }
 
-        private void RootGrid_PointerActivity(object sender, PointerRoutedEventArgs e)
+        private void ApplyControlsLayout()
         {
-            Point current = e.GetCurrentPoint(rootGrid).Position;
-
-            if (_hasLastPointerPosition)
-            {
-                double dx = current.X - _lastPointerPosition.X;
-                double dy = current.Y - _lastPointerPosition.Y;
-                if (Math.Abs(dx) < 4 && Math.Abs(dy) < 4)
-                {
-                    // 点击隐藏控制栏后，布局变化可能产生一次同位置的指针移动事件，忽略它
-                    return;
-                }
-
-                _hasLastPointerPosition = false;
-            }
-
-            if (DateTime.UtcNow < _suppressControlsShowUntil)
-            {
-                return;
-            }
-
-            NotifyUserActivity();
+            bool overlay=UsesOverlayControls;
+            _controlsIdleTimer.Stop();
+            _singleTapTimer.Stop();
+            _pointerOverControls=false;
+            Grid.SetRow(playbackControls,overlay?0:1);
+            controlsRow.Height=overlay?new GridLength(0):GridLength.Auto;
+            playbackControls.Background=new SolidColorBrush(overlay?Microsoft.UI.ColorHelper.FromArgb(190,0,0,0):Microsoft.UI.ColorHelper.FromArgb(255,21,21,21));
+            if(overlay)HidePlaybackControls();else ShowPlaybackControls();
         }
-
-        /// <summary>
-        /// 单击画面切换控制栏显示/隐藏；控制栏、字幕抽屉、播放列表等区域的点击不参与切换。
-        /// </summary>
-        private void RootGrid_PointerPressed(object sender, PointerRoutedEventArgs e)
+        private void MinimalControls_Click(object sender,RoutedEventArgs e)
         {
-            if (e.OriginalSource is DependencyObject source
-                && (IsDescendantOf(source, playbackControls)
-                    || IsDescendantOf(source, subtitleDrawer)
-                    || IsDescendantOf(source, lv)
-                    || IsDescendantOf(source, msgBar)))
+            _minimalWindowControls=sender is ToggleMenuFlyoutItem t&&t.IsChecked;
+            ApplyControlsLayout();
+        }
+        private void PlaybackControls_SizeChanged(object sender,SizeChangedEventArgs e)
+        {
+            bool compact=e.NewSize.Width<720;
+            btn_rewind.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            btn_forward.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            bool tiny=e.NewSize.Width<430;
+            qualityButton.Visibility=tiny?Visibility.Collapsed:Visibility.Visible;
+            speedButton.Visibility=tiny?Visibility.Collapsed:Visibility.Visible;
+        }
+        private void RegisterControlsMenu(FlyoutBase? flyout)
+        {
+            if(flyout is null)return;
+            flyout.Opening+=(_,_)=>{_openControlMenus++;_controlsIdleTimer.Stop();};
+            flyout.Closed+=(_,_)=>{_openControlMenus=Math.Max(0,_openControlMenus-1);ResetControlsIdleTimer();};
+        }
+        private void RootGrid_PointerActivity(object sender,PointerRoutedEventArgs e)
+        {
+            if(!UsesOverlayControls||_pointerDown||_dragged&&e.GetCurrentPoint(videoHitArea).Properties.IsLeftButtonPressed)return;
+            if(DateTime.UtcNow<_suppressControlsShowUntil)return;
+            var point=e.GetCurrentPoint(videoSurface);
+            if(point.Properties.IsLeftButtonPressed)return;
+            var pos=point.Position;
+            bool atEdge=pos.X>=0&&pos.X<=videoSurface.ActualWidth&&pos.Y>=Math.Max(0,videoSurface.ActualHeight-26)&&pos.Y<=videoSurface.ActualHeight;
+            if(playbackControls.Visibility==Visibility.Visible)
             {
+                if(_pointerOverControls||atEdge)ResetControlsIdleTimer();
                 return;
             }
-
-            if (sc.ActualWidth <= 0 || sc.ActualHeight <= 0)
+            if(atEdge){ShowPlaybackControls();ResetControlsIdleTimer();}
+        }
+        private void VideoArea_Tapped(object sender,TappedRoutedEventArgs e)
+        {
+            if(!UsesOverlayControls||_dragged||_holding)return;
+            _singleTapTimer.Stop();_singleTapTimer.Start();
+            e.Handled=true;
+        }
+        private void SingleTapTimer_Tick(object? sender,object args)
+        {
+            _singleTapTimer.Stop();
+            ToggleControlsVisibility();
+        }
+        private void ControlsAccelerator_Invoked(KeyboardAccelerator sender,KeyboardAcceleratorInvokedEventArgs args)
+        {
+            if(playlistSearch.FocusState!=FocusState.Unfocused)return;
+            if(!UsesOverlayControls)
             {
-                return;
+                _minimalWindowControls=true;
+                minimalControlsMenu.IsChecked=true;
+                ApplyControlsLayout();
             }
-
-            var pointerPoint = e.GetCurrentPoint(rootGrid);
-            if (!pointerPoint.Properties.IsLeftButtonPressed)
-            {
-                return;
-            }
-
-            GeneralTransform transform = sc.TransformToVisual(rootGrid);
-            Rect videoBounds = transform.TransformBounds(new Rect(0, 0, sc.ActualWidth, sc.ActualHeight));
-            Point position = pointerPoint.Position;
-            if (!videoBounds.Contains(position))
-            {
-                return;
-            }
-
-            if (playbackControls.Visibility == Visibility.Visible)
+            else ToggleControlsVisibility();
+            args.Handled=true;
+        }
+        private void ToggleControlsVisibility()
+        {
+            if(!UsesOverlayControls)return;
+            if(playbackControls.Visibility==Visibility.Visible)
             {
                 HidePlaybackControls();
                 _controlsIdleTimer.Stop();
-                // 避免本次点击产生的指针移动事件立刻又把控制栏显示出来
-                _lastPointerPosition = position;
-                _hasLastPointerPosition = true;
-                _suppressControlsShowUntil = DateTime.UtcNow.AddMilliseconds(400);
+                _suppressControlsShowUntil=DateTime.UtcNow.AddMilliseconds(600);
             }
-            else
-            {
-                _hasLastPointerPosition = false;
-                ShowPlaybackControls();
-                ResetControlsIdleTimer();
-            }
+            else{ShowPlaybackControls();ResetControlsIdleTimer();}
         }
 
         private static bool IsDescendantOf(DependencyObject? element, DependencyObject ancestor)
@@ -1713,14 +1722,14 @@ namespace Win115.Views
         /// </summary>
         private void NotifyUserActivity()
         {
-            ShowPlaybackControls();
-            ResetControlsIdleTimer();
+            // Keyboard seek and other playback actions should not summon the overlay.
+            if(!UsesOverlayControls||playbackControls.Visibility==Visibility.Visible)ResetControlsIdleTimer();
         }
 
         private void ResetControlsIdleTimer()
         {
             _controlsIdleTimer.Stop();
-            if (_isClosed)
+            if (_isClosed||!UsesOverlayControls||playbackControls.Visibility!=Visibility.Visible)
             {
                 return;
             }
@@ -1730,7 +1739,8 @@ namespace Win115.Views
         private void ControlsIdleTimer_Tick(object? sender, object e)
         {
             _controlsIdleTimer.Stop();
-            if (_pointerOverControls || _isUserSeeking || volumeFlyout.IsOpen)
+            if (!UsesOverlayControls)return;
+            if (_pointerOverControls || _isUserSeeking || _pointerDown || _openControlMenus>0 || volumeFlyout.IsOpen)
             {
                 _controlsIdleTimer.Start();
                 return;
@@ -1748,8 +1758,10 @@ namespace Win115.Views
 
         private void HidePlaybackControls()
         {
+            if (!UsesOverlayControls)return;
             if (playbackControls.Visibility != Visibility.Collapsed)
             {
+                _pointerOverControls=false;
                 playbackControls.Visibility = Visibility.Collapsed;
             }
         }
