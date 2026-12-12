@@ -235,7 +235,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" MinHeight="24">
+                        <Grid Grid.Row="0" MinHeight="32">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <TextBlock
                             x:Name="txtPosition"
@@ -251,7 +251,6 @@
                             Grid.Row="0"
                             Grid.Column="1"
                             VerticalAlignment="Center"
-                            Height="24" MinHeight="0"
                             IsEnabled="False"
                             IsTabStop="False"
                             IsThumbToolTipEnabled="False"
@@ -272,16 +271,18 @@
                             FontSize="12"
                             Text="00:00" />
                         </Grid>
-                        <Grid Grid.Row="1">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <StackPanel
-                            Grid.Column="0"
+                        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Auto" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled" ZoomMode="Disabled">
+                        <Grid x:Name="buttonLayout" HorizontalAlignment="Stretch">
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel x:Name="volumeGroup"
+                            Grid.Column="0" VerticalAlignment="Center"
                             Orientation="Horizontal">
                             <AppBarButton
                                 x:Name="btn_volume"
-                                Width="30" Height="30"
-                                MinWidth="0"
-                                MinHeight="0"
+                                Width="40"
+                                MinWidth="36"
+                                MinHeight="36"
                                 Padding="0,0,0,0"
                                 IsTabStop="False"
                                 LabelPosition="Collapsed"
@@ -327,16 +328,16 @@
                                 </AppBarButton.Flyout>
                             </AppBarButton>
                         </StackPanel>
-                        <StackPanel
-                            Grid.Column="1"
+                        <StackPanel x:Name="transportGroup"
+                            Grid.Column="1" VerticalAlignment="Center"
                             HorizontalAlignment="Center"
                             Orientation="Horizontal">
-                            <AppBarButton Width="30" Height="30" MinWidth="0" MinHeight="0" Icon="Previous" Click="Previous_Click" ToolTipService.ToolTip="上一部" LabelPosition="Collapsed"/>
+                            <AppBarButton Width="40" MinWidth="36" MinHeight="36" Icon="Previous" Click="Previous_Click" ToolTipService.ToolTip="上一部" LabelPosition="Collapsed"/>
                             <AppBarButton
                                 x:Name="btn_rewind"
-                                Width="30" Height="30"
-                                MinWidth="0"
-                                MinHeight="0"
+                                Width="40"
+                                MinWidth="36"
+                                MinHeight="36"
                                 Padding="0,0,0,0"
                                 Command="{x:Bind Rewind15Command}"
                                 Icon="Previous"
@@ -345,9 +346,9 @@
                                 ToolTipService.ToolTip="后退 15 秒" />
                             <AppBarButton
                                 x:Name="btn_play"
-                                Width="30" Height="30"
-                                MinWidth="0"
-                                MinHeight="0"
+                                Width="40"
+                                MinWidth="36"
+                                MinHeight="36"
                                 Padding="0,0,0,0"
                                 Click="btn_play_Click"
                                 Icon="Play"
@@ -356,9 +357,9 @@
                                 Visibility="{x:Bind _viewModel.PlayButtonVisibility, Mode=OneWay}" />
                             <AppBarButton
                                 x:Name="btn_pause"
-                                Width="30" Height="30"
-                                MinWidth="0"
-                                MinHeight="0"
+                                Width="40"
+                                MinWidth="36"
+                                MinHeight="36"
                                 Padding="0,0,0,0"
                                 Click="btn_pause_Click"
                                 Icon="Pause"
@@ -367,28 +368,28 @@
                                 Visibility="{x:Bind _viewModel.PauseButtonVisibility, Mode=OneWay}" />
                             <AppBarButton
                                 x:Name="btn_forward"
-                                Width="30" Height="30"
-                                MinWidth="0"
-                                MinHeight="0"
+                                Width="40"
+                                MinWidth="36"
+                                MinHeight="36"
                                 Padding="0,0,0,0"
                                 Command="{x:Bind Forward15Command}"
                                 Icon="Next"
                                 IsTabStop="False"
                                 LabelPosition="Collapsed"
                                 ToolTipService.ToolTip="前进 15 秒" />
-                            <AppBarButton Width="30" Height="30" MinWidth="0" MinHeight="0" Icon="Next" Click="Next_Click" ToolTipService.ToolTip="下一部" LabelPosition="Collapsed"/>
+                            <AppBarButton Width="40" MinWidth="36" MinHeight="36" Icon="Next" Click="Next_Click" ToolTipService.ToolTip="下一部" LabelPosition="Collapsed"/>
                         </StackPanel>
-                        <StackPanel
-                            Grid.Column="2"
+                        <StackPanel x:Name="optionsGroup"
+                            Grid.Column="2" VerticalAlignment="Center"
                             HorizontalAlignment="Right" Orientation="Horizontal" Spacing="2">
-                            <Button x:Name="qualityButton" Content="画质" Padding="5,2" MinHeight="28" FontSize="12" Background="Transparent" BorderThickness="0"><Button.Flyout><MenuFlyout x:Name="qualityMenu"/></Button.Flyout></Button>
-                            <Button x:Name="speedButton" Content="1×" Padding="5,2" MinHeight="28" FontSize="12" Background="Transparent" BorderThickness="0"><Button.Flyout><MenuFlyout><MenuFlyoutItem Text="0.5×" Tag="0.5" Click="Speed_Click"/><MenuFlyoutItem Text="0.75×" Tag="0.75" Click="Speed_Click"/><MenuFlyoutItem Text="1×" Tag="1" Click="Speed_Click"/><MenuFlyoutItem Text="1.25×" Tag="1.25" Click="Speed_Click"/><MenuFlyoutItem Text="1.5×" Tag="1.5" Click="Speed_Click"/><MenuFlyoutItem Text="2×" Tag="2" Click="Speed_Click"/><MenuFlyoutItem Text="2.5×" Tag="2.5" Click="Speed_Click"/><MenuFlyoutItem Text="3×" Tag="3" Click="Speed_Click"/><MenuFlyoutItem Text="4×" Tag="4" Click="Speed_Click"/><MenuFlyoutItem Text="5×" Tag="5" Click="Speed_Click"/><MenuFlyoutItem Text="自定义倍速" Click="CustomSpeed_Click"/></MenuFlyout></Button.Flyout></Button>
-                            <Button x:Name="playerOptionsButton" Content="···" Padding="5,2" MinHeight="28" FontSize="12" Background="Transparent" BorderThickness="0"><Button.Flyout><MenuFlyout><ToggleMenuFlyoutItem Text="自动播放下一部" IsChecked="True" Click="AutoNext_Click"/><ToggleMenuFlyoutItem Text="触屏／鼠标手势" IsChecked="True" Click="GestureToggle_Click"/><ToggleMenuFlyoutItem Text="锁定手势" Click="Lock_Click"/><MenuFlyoutSeparator/><MenuFlyoutItem Text="设置 A 点" Click="LoopA_Click"/><MenuFlyoutItem Text="设置 B 点" Click="LoopB_Click"/><MenuFlyoutItem Text="取消 A-B 循环" Click="LoopClear_Click"/><MenuFlyoutSeparator/><MenuFlyoutItem Text="等比适应" Tag="fit" Click="Fit_Click"/><MenuFlyoutItem Text="裁剪铺满" Tag="crop" Click="Fit_Click"/><MenuFlyoutItem Text="拉伸填满" Tag="fill" Click="Fit_Click"/><ToggleMenuFlyoutItem Text="窗口置顶" Click="Top_Click"/><MenuFlyoutItem Text="迷你窗口" Click="Mini_Click"/><MenuFlyoutItem Text="视频信息" Click="Info_Click"/><MenuFlyoutSeparator/><ToggleMenuFlyoutItem x:Name="minimalControlsMenu" Text="窗口模式也自动隐藏控制栏" Click="MinimalControls_Click"/></MenuFlyout></Button.Flyout></Button>
+                            <Button x:Name="qualityButton" Content="画质" Padding="6,3" MinHeight="36" FontSize="12" Background="Transparent" BorderThickness="0"><Button.Flyout><MenuFlyout x:Name="qualityMenu"/></Button.Flyout></Button>
+                            <Button x:Name="speedButton" Content="1×" Padding="6,3" MinHeight="36" FontSize="12" Background="Transparent" BorderThickness="0"><Button.Flyout><MenuFlyout><MenuFlyoutItem Text="0.5×" Tag="0.5" Click="Speed_Click"/><MenuFlyoutItem Text="0.75×" Tag="0.75" Click="Speed_Click"/><MenuFlyoutItem Text="1×" Tag="1" Click="Speed_Click"/><MenuFlyoutItem Text="1.25×" Tag="1.25" Click="Speed_Click"/><MenuFlyoutItem Text="1.5×" Tag="1.5" Click="Speed_Click"/><MenuFlyoutItem Text="2×" Tag="2" Click="Speed_Click"/><MenuFlyoutItem Text="2.5×" Tag="2.5" Click="Speed_Click"/><MenuFlyoutItem Text="3×" Tag="3" Click="Speed_Click"/><MenuFlyoutItem Text="4×" Tag="4" Click="Speed_Click"/><MenuFlyoutItem Text="5×" Tag="5" Click="Speed_Click"/><MenuFlyoutItem Text="自定义倍速" Click="CustomSpeed_Click"/></MenuFlyout></Button.Flyout></Button>
+                            <Button x:Name="playerOptionsButton" Content="···" Padding="6,3" MinHeight="36" FontSize="12" Background="Transparent" BorderThickness="0"><Button.Flyout><MenuFlyout><ToggleMenuFlyoutItem Text="自动播放下一部" IsChecked="True" Click="AutoNext_Click"/><ToggleMenuFlyoutItem Text="触屏／鼠标手势" IsChecked="True" Click="GestureToggle_Click"/><ToggleMenuFlyoutItem Text="锁定手势" Click="Lock_Click"/><MenuFlyoutSeparator/><MenuFlyoutItem Text="设置 A 点" Click="LoopA_Click"/><MenuFlyoutItem Text="设置 B 点" Click="LoopB_Click"/><MenuFlyoutItem Text="取消 A-B 循环" Click="LoopClear_Click"/><MenuFlyoutSeparator/><MenuFlyoutItem Text="等比适应" Tag="fit" Click="Fit_Click"/><MenuFlyoutItem Text="裁剪铺满" Tag="crop" Click="Fit_Click"/><MenuFlyoutItem Text="拉伸填满" Tag="fill" Click="Fit_Click"/><ToggleMenuFlyoutItem Text="窗口置顶" Click="Top_Click"/><MenuFlyoutItem Text="迷你窗口" Click="Mini_Click"/><MenuFlyoutItem Text="视频信息" Click="Info_Click"/><MenuFlyoutSeparator/><ToggleMenuFlyoutItem x:Name="minimalControlsMenu" Text="窗口模式也自动隐藏控制栏" Click="MinimalControls_Click"/></MenuFlyout></Button.Flyout></Button>
                             <AppBarButton
                                 x:Name="btn_fullscreen"
-                                Width="30" Height="30"
-                                MinWidth="0"
-                                MinHeight="0"
+                                Width="40"
+                                MinWidth="36"
+                                MinHeight="36"
                                 Padding="0,0,0,0"
                                 Command="{x:Bind ToggleFullScreenCommand}"
                                 Icon="FullScreen"
@@ -397,9 +398,9 @@
                                 ToolTipService.ToolTip="全屏" />
                             <AppBarButton
                                 x:Name="btn_subtitle"
-                                Width="30" Height="30"
-                                MinWidth="0"
-                                MinHeight="0"
+                                Width="40"
+                                MinWidth="36"
+                                MinHeight="36"
                                 Padding="0,0,0,0"
                                 Click="btn_subtitle_Click"
                                 Icon="ClosedCaption"
@@ -407,9 +408,9 @@
                                 LabelPosition="Collapsed"
                                 ToolTipService.ToolTip="字幕" />
                             <AppBarButton
-                                Width="30" Height="30"
-                                MinWidth="0"
-                                MinHeight="0"
+                                Width="40"
+                                MinWidth="36"
+                                MinHeight="36"
                                 Padding="0,0,0,0"
                                 Click="btn_list_Click"
                                 Icon="List"
@@ -417,6 +418,7 @@
                                 LabelPosition="Collapsed" />
                         </StackPanel>
                         </Grid>
+                        </ScrollViewer>
                     </Grid>
                 </Border>
                 <Border

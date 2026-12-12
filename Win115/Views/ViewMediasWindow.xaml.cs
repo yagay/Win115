@@ -436,6 +436,7 @@ namespace Win115.Views
         {
             rootGrid.Focus(FocusState.Programmatic);
             ApplyControlsLayout();
+            UpdateControlColumns(playerLayout.ActualWidth);
             ResetControlsIdleTimer();
             UpdateVideoContentRect();
         }
@@ -1611,6 +1612,7 @@ namespace Win115.Views
             Grid.SetRow(playbackControls,overlay?0:1);
             controlsRow.Height=overlay?new GridLength(0):GridLength.Auto;
             playbackControls.Background=new SolidColorBrush(overlay?Microsoft.UI.ColorHelper.FromArgb(190,0,0,0):Microsoft.UI.ColorHelper.FromArgb(255,21,21,21));
+            if(playerLayout.ActualWidth>0)UpdateControlColumns(playerLayout.ActualWidth);
             if(overlay)HidePlaybackControls();else ShowPlaybackControls();
         }
         private void MinimalControls_Click(object sender,RoutedEventArgs e)
@@ -1618,14 +1620,31 @@ namespace Win115.Views
             _minimalWindowControls=sender is ToggleMenuFlyoutItem t&&t.IsChecked;
             ApplyControlsLayout();
         }
+        private bool? _wrappedControls;
         private void PlaybackControls_SizeChanged(object sender,SizeChangedEventArgs e)
         {
-            bool compact=e.NewSize.Width<720;
-            btn_rewind.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-            btn_forward.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-            bool tiny=e.NewSize.Width<430;
-            qualityButton.Visibility=tiny?Visibility.Collapsed:Visibility.Visible;
-            speedButton.Visibility=tiny?Visibility.Collapsed:Visibility.Visible;
+            if(e.NewSize.Width<=0)return;
+            UpdateControlColumns(e.NewSize.Width);
+        }
+        private void UpdateControlColumns(double width)
+        {
+            // Give every button its natural height and reserve the actual width of
+            // the settings group. Below the wide layout breakpoint, use a second
+            // compact row, rather than clipping or hiding playback actions.
+            bool wrap=width<700;
+            if(_wrappedControls==wrap)return;
+            _wrappedControls=wrap;
+            Grid.SetRow(volumeGroup,0);
+            Grid.SetColumn(volumeGroup,0);
+            Grid.SetRow(transportGroup,0);
+            Grid.SetColumn(transportGroup,1);
+            Grid.SetColumnSpan(transportGroup,wrap?2:1);
+            Grid.SetRow(optionsGroup,wrap?1:0);
+            Grid.SetColumn(optionsGroup,wrap?0:2);
+            Grid.SetColumnSpan(optionsGroup,wrap?3:1);
+            optionsGroup.HorizontalAlignment=wrap?HorizontalAlignment.Center:HorizontalAlignment.Right;
+            // A horizontal scroll fallback is available for extremely narrow mini windows.
+            buttonLayout.MinWidth=wrap?300:0;
         }
         private void RegisterControlsMenu(FlyoutBase? flyout)
         {
