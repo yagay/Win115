@@ -162,7 +162,10 @@
                 <Grid
                     x:Name="videoHitArea"
                     Background="Transparent"
+                    PointerPressed="GesturePressed" PointerMoved="GestureMoved" PointerReleased="GestureReleased" PointerCanceled="GestureCaptureLost" PointerCaptureLost="GestureCaptureLost" PointerWheelChanged="GestureWheel"
                     DoubleTapped="VideoArea_DoubleTapped" />
+                <Rectangle x:Name="brightnessShade" Fill="Black" Opacity="0" IsHitTestVisible="False"/>
+                <TextBlock x:Name="gestureHint" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="28" Foreground="White" Visibility="Collapsed" IsHitTestVisible="False"/>
                 <Grid
                     x:Name="subtitleOverlay"
                     Margin="0"
@@ -326,6 +329,7 @@
                             Grid.Column="1"
                             HorizontalAlignment="Center"
                             Orientation="Horizontal">
+                            <AppBarButton Icon="Previous" Click="Previous_Click" ToolTipService.ToolTip="上一部" LabelPosition="Collapsed"/>
                             <AppBarButton
                                 x:Name="btn_rewind"
                                 Width="42"
@@ -370,11 +374,15 @@
                                 IsTabStop="False"
                                 LabelPosition="Collapsed"
                                 ToolTipService.ToolTip="前进 15 秒" />
+                            <AppBarButton Icon="Next" Click="Next_Click" ToolTipService.ToolTip="下一部" LabelPosition="Collapsed"/>
                         </StackPanel>
                         <StackPanel
                             Grid.Row="1"
                             Grid.Column="2"
                             Orientation="Horizontal">
+                            <Button x:Name="qualityButton" Content="画质" Padding="6,4"><Button.Flyout><MenuFlyout x:Name="qualityMenu"/></Button.Flyout></Button>
+                            <Button x:Name="speedButton" Content="1×" Padding="6,4"><Button.Flyout><MenuFlyout><MenuFlyoutItem Text="0.5×" Tag="0.5" Click="Speed_Click"/><MenuFlyoutItem Text="0.75×" Tag="0.75" Click="Speed_Click"/><MenuFlyoutItem Text="1×" Tag="1" Click="Speed_Click"/><MenuFlyoutItem Text="1.25×" Tag="1.25" Click="Speed_Click"/><MenuFlyoutItem Text="1.5×" Tag="1.5" Click="Speed_Click"/><MenuFlyoutItem Text="2×" Tag="2" Click="Speed_Click"/><MenuFlyoutItem Text="2.5×" Tag="2.5" Click="Speed_Click"/><MenuFlyoutItem Text="3×" Tag="3" Click="Speed_Click"/><MenuFlyoutItem Text="4×" Tag="4" Click="Speed_Click"/><MenuFlyoutItem Text="5×" Tag="5" Click="Speed_Click"/><MenuFlyoutItem Text="自定义倍速" Click="CustomSpeed_Click"/></MenuFlyout></Button.Flyout></Button>
+                            <Button Content="···" Padding="6,4"><Button.Flyout><MenuFlyout><ToggleMenuFlyoutItem Text="自动播放下一部" IsChecked="True" Click="AutoNext_Click"/><ToggleMenuFlyoutItem Text="触屏／鼠标手势" IsChecked="True" Click="GestureToggle_Click"/><ToggleMenuFlyoutItem Text="锁定手势" Click="Lock_Click"/><MenuFlyoutSeparator/><MenuFlyoutItem Text="设置 A 点" Click="LoopA_Click"/><MenuFlyoutItem Text="设置 B 点" Click="LoopB_Click"/><MenuFlyoutItem Text="取消 A-B 循环" Click="LoopClear_Click"/><MenuFlyoutSeparator/><MenuFlyoutItem Text="等比适应" Tag="fit" Click="Fit_Click"/><MenuFlyoutItem Text="裁剪铺满" Tag="crop" Click="Fit_Click"/><MenuFlyoutItem Text="拉伸填满" Tag="fill" Click="Fit_Click"/><ToggleMenuFlyoutItem Text="窗口置顶" Click="Top_Click"/><MenuFlyoutItem Text="迷你窗口" Click="Mini_Click"/><MenuFlyoutItem Text="视频信息" Click="Info_Click"/></MenuFlyout></Button.Flyout></Button>
                             <AppBarButton
                                 x:Name="btn_fullscreen"
                                 Width="42"
@@ -517,6 +525,7 @@
                 </Border>
             </Grid>
             <SplitView.Pane>
+                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Margin="8" Spacing="6"><TextBox x:Name="playlistSearch" PlaceholderText="搜索已加载播放列表" TextChanged="PlaylistSearch_Changed"/><Button Content="随机排序" Click="Shuffle_Click"/></StackPanel>
                 <ListView
                     x:Name="lv"
                     Grid.Row="1"
@@ -556,6 +565,7 @@
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+                </Grid>
             </SplitView.Pane>
         </SplitView>
     </Grid>

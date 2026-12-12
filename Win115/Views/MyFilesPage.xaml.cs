@@ -161,25 +161,13 @@ namespace Win115.Views
                     }
                     else if (item.IsMedia)
                     {
-                        MyFileItemModel? selectedItem = null;
-                        using var scope = App.CreateScope();
-                        var vm = scope.Resolve<ViewMediasViewModel>();
-                        ViewMediasWindow vw = new ViewMediasWindow(vm);
-                        for (; vm.MediaFileItems.HasMoreItems;)
-                        {
-                            await vm.MediaFileItems.LoadMoreItemsAsync(100);
-                            selectedItem = vm.SelectedMediaItem = vm.MediaFileItems.FirstOrDefault(x => x.Id == item.Id);
-                            if (selectedItem is not null)
-                            {
-                                break;
-                            }
-                        }
-                        if (selectedItem is null)
-                        {
-                            selectedItem = vm.MediaFileItems.FirstOrDefault(x => x.Id == item.Id);
-                        }
+                        using var scope=App.CreateScope();
+                        var vm=scope.Resolve<ViewMediasViewModel>();
+                        var vw=new ViewMediasWindow(vm);
+                        var playlist=viewModel.FileItems.Where(f=>f.IsMedia).ToList();
+                        vw.SetPlaylist(playlist,item);
                         vw.Show();
-                        vw.SetSelectedItem(selectedItem);
+                        vw.SetSelectedItem(item);
                     }
                 }
             }

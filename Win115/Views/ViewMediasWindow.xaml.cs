@@ -46,6 +46,20 @@ namespace Win115.Views
         private UserInfoModel? _user;
         private readonly SystemInfoModel _system;
         private bool _isClosed;
+        private double _speed=1;
+        private bool _autoNext=true,_suppressPlaylistSelection,_controlsLocked,_gesturesEnabled=true;
+        private bool _resumeAfterOpen=true;
+        private TimeSpan? _loopA,_loopB;
+        private List<OpenVideoPlayDTO.VideoUrlItemDTO> _qualities=new();
+        private List<MyFileItemModel> _playlist=new();
+        private readonly DispatcherTimer _holdTimer=new(){Interval=TimeSpan.FromMilliseconds(450)};
+        private bool _holding,_pointerDown,_dragged;
+        private Point _gestureStart;
+        private TimeSpan _gesturePosition;
+        private double _gestureVolume;
+        private uint _gesturePointer;
+        private bool _qualityChanging;
+        private int _transcodeAttempts;
         private CancellationTokenSource? _loadCts;
         private double _volume = VideoSettings.DefaultVolumePercent / 100.0;
         private bool _suppressVolumeChange;
@@ -149,6 +163,7 @@ namespace Win115.Views
             }
 
             lvSubtitles.ItemsSource = _subtitleOptions;
+            _holdTimer.Tick+=HoldTimer_Tick;
 
             // 音量是应用级设置，打开任何视频都沿用上次调整的值
             _volume = Math.Clamp(
@@ -186,6 +201,10 @@ namespace Win115.Views
 
         private async void lv_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if(_suppressPlaylistSelection||_isClosed)return;
+            _holdTimer.Stop();_holding=false;_pointerDown=false;_loopA=null;_loopB=null;_qualities.Clear();qualityMenu.Items.Clear();qualityButton.Content="画质";
+            _resumeAfterOpen=true;_transcodeAttempts=0;
+            try {
             // 切换视频前先记录上一个视频的播放进度
             ReportPlaybackProgress();
             StopProgressReportTimer();
@@ -195,6 +214,7 @@ namespace Win115.Views
             _loadCts = new CancellationTokenSource();
             var token = _loadCts.Token;
 
+            StopAndReleasePlayback();
             ResetSubtitleState();
             int subtitleVersion = _subtitleSessionId;
 
@@ -206,7 +226,7 @@ namespace Win115.Views
             _lastReportedSeconds = -1;
             _watchEndReported = false;
 
-            if (item is null || item.PickCode.IsBlank() || item.VideoUrl.IsBlank())
+            if (item is null || item.PickCode.IsBlank())
             {
                 App.DispatcherQueue?.TryEnqueue(async () =>
                 {
@@ -231,7 +251,7 @@ namespace Win115.Views
             bool code409ErrorShow = false;
             var reqPlay = new RestRequest(ApiResource.OpenVideoPlay);
             reqPlay.AddQueryParameter("pick_code", item.PickCode);
-        lab: resPlay = await App.ProApiClient.GetAsync(reqPlay);
+        lab: resPlay = await App.ProApiClient.GetAsync(reqPlay,token);
             if (IsPlaybackSessionInvalid(token))
             {
                 return;
@@ -281,7 +301,8 @@ namespace Win115.Views
                     {
                         return;
                     }
-                    goto lab;
+                    if(++_transcodeAttempts<20){code409ErrorShow=true;goto lab;}
+                    await ShowMessageBar("转码尚未完成，请稍后重试。","播放",InfoBarSeverity.Warning);
                 }
                 return;
             }
@@ -294,10 +315,10 @@ namespace Win115.Views
                 _viewModel.IsMediaLoading = false;
                 return;
             }
-            int userDef = dtoPlay.Data.UserDef ?? 100;
-            int userRotate = dtoPlay.Data.UserRotate ?? 0;
-            int userTurn = dtoPlay.Data.UserTurn ?? 0;
-            var video = dtoPlay.Data.VideoUrl.FirstOrDefault(v => v.DefinitionN == userDef) ?? dtoPlay.Data.VideoUrl.First();
+            _qualities=dtoPlay.Data.VideoUrl.Where(v=>!string.IsNullOrWhiteSpace(v.Url)).OrderByDescending(v=>v.DefinitionN??v.Definition??0).ToList();
+            if(_qualities.Count==0)return;
+            var video=_qualities[0];
+            PopulateQualityMenu(video);
             videoUrl = video.Url;
             if (videoUrl.IsBlank())
             {
@@ -346,11 +367,14 @@ namespace Win115.Views
                     showClose: false,
                     autoClose: TimeSpan.FromSeconds(4));
             }
+            if(IsPlaybackSessionInvalid(token))return;
             EnsurePlaybackEvents();
             sc.Source = MediaSource.CreateFromUri(new Uri(videoUrl));
             ApplyVolume();
             _viewModel.IsMediaLoading = false;
             _viewModel.UpdateUI(true);
+            }catch(OperationCanceledException){}catch(Exception){if(!_isClosed)await ShowMessageBar("视频加载失败，请重试。","播放",InfoBarSeverity.Error);}
+            finally{if(!_isClosed&&ReferenceEquals(lv.SelectedItem,_viewModel.SelectedMediaItem))_viewModel.IsMediaLoading=false;}
         }
 
         internal void SetSelectedItem(MyFileItemModel? selectedItem)
@@ -360,7 +384,7 @@ namespace Win115.Views
                 _viewModel.IsMediaLoading = false;
                 return;
             }
-            int index = _viewModel.MediaFileItems.IndexOf(selectedItem);
+            int index = lv.Items.IndexOf(selectedItem);
             if (index < 0)
             {
                 return;
@@ -409,6 +433,7 @@ namespace Win115.Views
             SaveVolumeSetting();
 
             _isClosed = true;
+            _holdTimer.Stop();_holdTimer.Tick-=HoldTimer_Tick;
             _appWindow.Changed -= AppWindow_Changed;
             rootGrid.Loaded -= RootGrid_Loaded;
             rootGrid.SizeChanged -= RootGrid_SizeChanged;
@@ -1316,14 +1341,98 @@ namespace Win115.Views
             }
         }
 
-        private void VideoArea_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+        private void VideoArea_DoubleTapped(object sender,DoubleTappedRoutedEventArgs e)
         {
-            if (ToggleFullScreenCommand.CanExecute(null))
-            {
-                ToggleFullScreenCommand.Execute(null);
-            }
-            e.Handled = true;
+            if(_controlsLocked){ShowPlaybackControls();e.Handled=true;return;}
+            if(!_gesturesEnabled){ToggleFullScreen();e.Handled=true;return;}
+            if(_dragged||_holding)return;
+            var fraction=e.GetPosition(videoHitArea).X/Math.Max(1,videoHitArea.ActualWidth);
+            if(fraction<0.33)SeekRelative(TimeSpan.FromSeconds(-10));
+            else if(fraction>0.67)SeekRelative(TimeSpan.FromSeconds(10));
+            else TogglePlayback();
+            e.Handled=true;
         }
+        private void TogglePlayback(){var player=sc.MediaPlayer;if(player is null)return;if(player.PlaybackSession.PlaybackState==MediaPlaybackState.Playing)player.Pause();else player.Play();}
+        private void HoldTimer_Tick(object? sender,object e){_holdTimer.Stop();if(!_pointerDown||_dragged||_controlsLocked||!_gesturesEnabled||sc.MediaPlayer is null)return;_holding=true;sc.MediaPlayer.PlaybackSession.PlaybackRate=2;gestureHint.Text="2×";gestureHint.Visibility=Visibility.Visible;}
+        private void GesturePressed(object sender,PointerRoutedEventArgs e)
+        {
+            if(!_gesturesEnabled||_controlsLocked||sc.MediaPlayer is null)return;
+            var point=e.GetCurrentPoint(videoHitArea);
+            if(point.Properties.IsMiddleButtonPressed){ToggleFullScreen();e.Handled=true;return;}
+            if(!point.Properties.IsLeftButtonPressed&&!point.IsInContact)return;
+            _gesturePointer=e.Pointer.PointerId;_pointerDown=true;_dragged=false;_holding=false;_gestureStart=point.Position;
+            _gesturePosition=sc.MediaPlayer.PlaybackSession.Position;_gestureVolume=_volume;_holdTimer.Start();
+            videoHitArea.CapturePointer(e.Pointer);
+        }
+        private void GestureMoved(object sender,PointerRoutedEventArgs e)
+        {
+            if(!_pointerDown||e.Pointer.PointerId!=_gesturePointer||!_gesturesEnabled||sc.MediaPlayer is null)return;
+            var pos=e.GetCurrentPoint(videoHitArea).Position;double dx=pos.X-_gestureStart.X,dy=pos.Y-_gestureStart.Y;
+            if(!_dragged&&Math.Max(Math.Abs(dx),Math.Abs(dy))<12)return;
+            _holdTimer.Stop();if(_holding){sc.MediaPlayer.PlaybackSession.PlaybackRate=_speed;_holding=false;}
+            _dragged=true;gestureHint.Visibility=Visibility.Visible;
+            if(Math.Abs(dx)>=Math.Abs(dy)&&_duration>TimeSpan.Zero)
+            {
+                var seconds=Math.Clamp(_gesturePosition.TotalSeconds+dx/Math.Max(1,videoHitArea.ActualWidth)*Math.Min(300,_duration.TotalSeconds),0,_duration.TotalSeconds);
+                gestureHint.Text=FormatPlaybackTime(TimeSpan.FromSeconds(seconds),_duration);_gestureTarget=TimeSpan.FromSeconds(seconds);
+            }
+            else if(_gestureStart.X>videoHitArea.ActualWidth/2){SetGestureVolume(_gestureVolume-dy/Math.Max(1,videoHitArea.ActualHeight));gestureHint.Text=$"音量 {_volume*100:0}%";_gestureTarget=null;}
+            else{_brightness=Math.Clamp(_brightness-dy/Math.Max(1,videoHitArea.ActualHeight),0.2,1);brightnessShade.Opacity=1-_brightness;gestureHint.Text=$"亮度 {_brightness*100:0}%";_gestureTarget=null;}
+        }
+        private TimeSpan? _gestureTarget;
+        private double _brightness=1;
+        private void GestureReleased(object sender,PointerRoutedEventArgs e)
+        {
+            if(!_pointerDown||e.Pointer.PointerId!=_gesturePointer)return;
+            bool drag=_dragged,held=_holding;
+            if(drag&&_gestureTarget.HasValue&&sc.MediaPlayer is not null)sc.MediaPlayer.PlaybackSession.Position=_gestureTarget.Value;
+            FinishGesture();videoHitArea.ReleasePointerCapture(e.Pointer);if(drag||held)e.Handled=true;
+        }
+        private void GestureCaptureLost(object sender,PointerRoutedEventArgs e)=>FinishGesture();
+        private void FinishGesture(){_holdTimer.Stop();_pointerDown=false;if(_holding&&sc.MediaPlayer is not null)sc.MediaPlayer.PlaybackSession.PlaybackRate=_speed;_holding=false;_gestureTarget=null;gestureHint.Visibility=Visibility.Collapsed;SaveVolumeSetting();}
+        private void GestureWheel(object sender,PointerRoutedEventArgs e){if(!_gesturesEnabled||_controlsLocked)return;SetGestureVolume(_volume+Math.Sign(e.GetCurrentPoint(videoHitArea).Properties.MouseWheelDelta)*0.05);SaveVolumeSetting();e.Handled=true;}
+        private void SetGestureVolume(double value){_volume=Math.Clamp(value,0,1);_suppressVolumeChange=true;sliderVolume.Value=_volume*100;_suppressVolumeChange=false;UpdateVolumeUi(_volume*100);ApplyVolume();_volumeSettingDirty=true;}
+        private void SetSpeed(double value){_speed=Math.Clamp(value,0.25,5);if(sc.MediaPlayer is not null)sc.MediaPlayer.PlaybackSession.PlaybackRate=_speed;speedButton.Content=$"{_speed:0.##}×";}
+        private void Speed_Click(object sender,RoutedEventArgs e){if(sender is MenuFlyoutItem item&&double.TryParse(item.Tag?.ToString(),NumberStyles.Float,CultureInfo.InvariantCulture,out var value))SetSpeed(value);}
+        private async void CustomSpeed_Click(object sender,RoutedEventArgs e){var number=new NumberBox{Minimum=0.25,Maximum=5,Value=_speed,SmallChange=0.25};var d=new ContentDialog{XamlRoot=rootGrid.XamlRoot,Title="自定义倍速",Content=number,PrimaryButtonText="应用",CloseButtonText="取消"};if(await d.ShowAsync()==ContentDialogResult.Primary&&!double.IsNaN(number.Value))SetSpeed(number.Value);}
+        private void PopulateQualityMenu(OpenVideoPlayDTO.VideoUrlItemDTO selected)
+        {
+            qualityMenu.Items.Clear();qualityButton.Content=QualityName(selected);
+            foreach(var q in _qualities){var item=new MenuFlyoutItem{Text=QualityName(q),Tag=q};item.Click+=Quality_Click;qualityMenu.Items.Add(item);}
+        }
+        private static string QualityName(OpenVideoPlayDTO.VideoUrlItemDTO q)=>q.Title??((q.DefinitionN??q.Definition) switch{100=>"原画",5=>"4K",4=>"1080P",3=>"超清",2=>"高清",1=>"标清",_=>"自动"});
+        private async void Quality_Click(object sender,RoutedEventArgs e)
+        {
+            if(_qualityChanging||_isClosed||sender is not MenuFlyoutItem{Tag:OpenVideoPlayDTO.VideoUrlItemDTO q}||string.IsNullOrWhiteSpace(q.Url)||sc.MediaPlayer is null)return;
+            _qualityChanging=true;
+            try{
+                var old=sc.MediaPlayer;var position=old.PlaybackSession.Position;_resumeAfterOpen=old.PlaybackSession.PlaybackState==MediaPlaybackState.Playing;
+                ReportPlaybackProgress();ResetProgressUi();DetachPlaybackEvents();old.Pause();old.Source=null;sc.SetMediaPlayer(null);old.Dispose();
+                EnsurePlaybackEvents();var player=sc.MediaPlayer!;player.AutoPlay=false;_pendingSeekSeconds=(long)position.TotalSeconds;sc.Source=MediaSource.CreateFromUri(new Uri(q.Url));qualityButton.Content=QualityName(q);
+            }catch{await ShowMessageBar("画质切换失败，请重试。","播放",InfoBarSeverity.Warning);}finally{_qualityChanging=false;}
+        }
+        internal void SetPlaylist(IEnumerable<MyFileItemModel> items,MyFileItemModel current)
+        {
+            _playlist=items.Where(f=>f.IsMedia&&!string.IsNullOrWhiteSpace(f.PickCode)).DistinctBy(f=>f.Id).ToList();
+            if(!_playlist.Any(f=>f.Id==current.Id))_playlist.Insert(0,current);
+            _suppressPlaylistSelection=true;lv.ItemsSource=_playlist.ToList();_suppressPlaylistSelection=false;
+        }
+        private void PlaylistSearch_Changed(object sender,TextChangedEventArgs e){if(_playlist.Count==0)return;var current=_viewModel.SelectedMediaItem;var text=playlistSearch.Text.Trim();var items=_playlist.Where(f=>string.IsNullOrEmpty(text)||(f.Name??"").Contains(text,StringComparison.OrdinalIgnoreCase)).ToList();if(current is not null&&!items.Contains(current))items.Insert(0,current);_suppressPlaylistSelection=true;lv.ItemsSource=items;lv.SelectedItem=current;_suppressPlaylistSelection=false;}
+        private void Previous_Click(object sender,RoutedEventArgs e)=>NavigatePlaylist(-1);
+        private void Next_Click(object sender,RoutedEventArgs e)=>NavigatePlaylist(1);
+        private void NavigatePlaylist(int direction){int index=lv.SelectedIndex+direction;if(index>=0&&index<lv.Items.Count){lv.SelectedIndex=index;lv.ScrollIntoView(lv.SelectedItem);}}
+        private void Shuffle_Click(object sender,RoutedEventArgs e){var current=_viewModel.SelectedMediaItem;_playlist=_playlist.OrderBy(_=>Random.Shared.Next()).ToList();_suppressPlaylistSelection=true;lv.ItemsSource=_playlist.ToList();lv.SelectedItem=current;_suppressPlaylistSelection=false;}
+        private void AutoNext_Click(object sender,RoutedEventArgs e){_autoNext=sender is ToggleMenuFlyoutItem t&&t.IsChecked;}
+        private void GestureToggle_Click(object sender,RoutedEventArgs e){_gesturesEnabled=sender is ToggleMenuFlyoutItem t&&t.IsChecked;FinishGesture();}
+        private void LoopA_Click(object sender,RoutedEventArgs e){_loopA=sc.MediaPlayer?.PlaybackSession.Position;_loopB=null;}
+        private void LoopB_Click(object sender,RoutedEventArgs e){var pos=sc.MediaPlayer?.PlaybackSession.Position;if(_loopA.HasValue&&pos.HasValue&&pos>_loopA)_loopB=pos;}
+        private void LoopClear_Click(object sender,RoutedEventArgs e){_loopA=null;_loopB=null;}
+        private void Fit_Click(object sender,RoutedEventArgs e){if(sender is MenuFlyoutItem item)sc.Stretch=item.Tag?.ToString() switch{"fill"=>Stretch.Fill,"crop"=>Stretch.UniformToFill,_=>Stretch.Uniform};}
+        private void Top_Click(object sender,RoutedEventArgs e){if(_appWindow.Presenter is OverlappedPresenter presenter&&sender is ToggleMenuFlyoutItem t)presenter.IsAlwaysOnTop=t.IsChecked;}
+        private void Mini_Click(object sender,RoutedEventArgs e){try{_appWindow.SetPresenter(_appWindow.Presenter.Kind==AppWindowPresenterKind.CompactOverlay?AppWindowPresenterKind.Overlapped:AppWindowPresenterKind.CompactOverlay);}catch{_ = ShowMessageBar("当前系统不支持迷你窗口。","播放",InfoBarSeverity.Warning);}}
+        private void Lock_Click(object sender,RoutedEventArgs e){_controlsLocked=sender is ToggleMenuFlyoutItem t&&t.IsChecked;FinishGesture();}
+        private async void Info_Click(object sender,RoutedEventArgs e){var s=sc.MediaPlayer?.PlaybackSession;if(s is null)return;await ShowMessageBar($"{s.NaturalVideoWidth} × {s.NaturalVideoHeight} · {_speed:0.##}× · {FormatPlaybackTime(_duration,_duration)}","视频信息",InfoBarSeverity.Informational);}
+        
 
         private void RewindAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
         {
@@ -1673,9 +1782,12 @@ namespace Win115.Views
                     return;
                 }
 
+                if(!ReferenceEquals(sender,sc.MediaPlayer))return;
                 ApplyVolume();
+                sender.PlaybackSession.PlaybackRate=_speed;
                 ApplyDuration(sender.PlaybackSession.NaturalDuration);
                 TryApplyPendingSeek(sender);
+                if(_resumeAfterOpen)sender.Play();else sender.Pause();
                 _progressTrackingEnabled = true;
                 UpdateVideoContentRect();
                 RefreshProgressFromPlayer();
@@ -1723,6 +1835,7 @@ namespace Win115.Views
                 long endSeconds = (long)_duration.TotalSeconds;
                 ReportPlaybackProgress(watchEnd: true, seconds: endSeconds > 0 ? endSeconds : null);
                 StopProgressReportTimer();
+                if(_autoNext)NavigatePlaylist(1);
             });
         }
 
@@ -1805,6 +1918,7 @@ namespace Win115.Views
                     return;
                 }
 
+                if(_loopA.HasValue&&_loopB.HasValue&&position>=_loopB.Value&&sc.MediaPlayer is not null){sc.MediaPlayer.PlaybackSession.Position=_loopA.Value;return;}
                 // 播放完毕后从头重播时，重新开始记录进度
                 if (_watchEndReported && position < TimeSpan.FromSeconds(1))
                 {

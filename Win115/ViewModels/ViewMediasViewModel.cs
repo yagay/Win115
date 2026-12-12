@@ -41,10 +41,7 @@ namespace Win115.ViewModels
             User = user;
             _myFilesViewModel = myFilesViewModel;
             MediaFileItems = myFilesViewModel.MediaFileItems;
-            if (MediaFileItems.Count == 0)
-            {
-                _ = MediaFileItems.LoadMoreItemsAsync(30);
-            }
+            // The browser supplies a snapshot of its currently loaded, filtered files.
         }
 
         internal void UpdateUI(bool? flag)
