@@ -167,7 +167,7 @@ namespace Win115.Views
                         var playlist=viewModel.FileItems.Where(f=>f.IsMedia).ToList();
                         vw.SetPlaylist(playlist,item);
                         vw.Show();
-                        vw.SetSelectedItem(item);
+                        await vw.OpenVideoAsync(item);
                     }
                 }
             }

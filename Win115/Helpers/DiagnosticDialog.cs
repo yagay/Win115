@@ -38,6 +38,17 @@ public static class DiagnosticDialog
         });
         AddButton(actions,"预览",async()=>{var include=previous.IsChecked==true;var selected=SelectedLevel();preview.Text=await Task.Run(()=>DiagnosticJournal.Export(include,selected,500));result.Text="仅显示最近500条。";});
         AddButton(actions,"复制",async()=>{var include=previous.IsChecked==true;var selected=SelectedLevel();var json=await Task.Run(()=>DiagnosticJournal.Export(include,selected));var data=new DataPackage();data.SetText(json);Clipboard.SetContent(data);Clipboard.Flush();result.Text="已复制诊断报告。";});
+        AddButton(actions,"直接保存日志",async()=>{
+            var include=previous.IsChecked==true;var selected=SelectedLevel();
+            var json=await Task.Run(()=>DiagnosticJournal.Export(include,selected));
+            var folder=Path.Combine(DiagnosticJournal.Status().Directory??DiagnosticJournal.PreferredDirectory,"Exports");
+            Directory.CreateDirectory(folder);
+            var path=Path.Combine(folder,$"Win115-diagnostic-{DateTime.Now:yyyyMMdd-HHmmssfff}.json");
+            await File.WriteAllTextAsync(path,json);
+            DiagnosticJournal.Record("diagnostic_export","diagnostic");
+            result.Text="已保存："+path;
+            Process.Start(new ProcessStartInfo{FileName="explorer.exe",Arguments="/select,\""+path+"\"",UseShellExecute=true});
+        });
         AddButton(more,"打开诊断目录",()=>{var path=DiagnosticJournal.Status().Directory??DiagnosticJournal.PreferredDirectory;Directory.CreateDirectory(path);Process.Start(new ProcessStartInfo{FileName=path,UseShellExecute=true});return Task.CompletedTask;});
         AddButton(more,"清除日志",()=>{if(confirm.IsChecked!=true){result.Text="请先勾选清除确认。";return Task.CompletedTask;}DiagnosticJournal.Clear();preview.Text="";confirm.IsChecked=false;result.Text="已请求清除历史日志。";return Task.CompletedTask;});
         AddButton(more,"刷新状态",()=>{Refresh();return Task.CompletedTask;});

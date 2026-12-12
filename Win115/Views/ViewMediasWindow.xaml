@@ -532,7 +532,6 @@
                     Grid.Column="1"
                     Margin="0,0,0,0"
                     Padding="0,8,0,8"
-                    ItemsSource="{x:Bind _viewModel.MediaFileItems, Mode=OneWay}"
                     SelectionChanged="lv_SelectionChanged"
                     SelectionMode="Single">
                     <ListView.ItemTemplate>

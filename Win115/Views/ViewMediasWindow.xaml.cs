@@ -203,12 +203,20 @@ namespace Win115.Views
 
         private async void lv_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if(_suppressPlaylistSelection||_isClosed)return;
-            _holdTimer.Stop();_holding=false;_pointerDown=false;_loopA=null;_loopB=null;_qualities.Clear();qualityMenu.Items.Clear();qualityButton.Content="画质";
-            _resumeAfterOpen=true;_transcodeAttempts=0;
+            if(_suppressPlaylistSelection||_isClosed||lv.SelectedItem is not MyFileItemModel item)return;
+            if(ReferenceEquals(item,_viewModel.SelectedMediaItem)&&(_viewModel.IsMediaLoading||_currentPickCode!=null))return;
+            await StartPlaybackAsync(item);
+        }
+
+        // Playback must not depend on ListView selection notifications or XAML load timing.
+        private async Task StartPlaybackAsync(MyFileItemModel item)
+        {
+            if(_isClosed)return;
             var selectionVersion=++_selectionVersion;
-            DiagnosticJournal.Record("player_select","player");
+            DiagnosticJournal.Record("player_select","player",code:string.IsNullOrWhiteSpace(item.PickCode)?0:1);
             try {
+            FinishGesture();_loopA=null;_loopB=null;_qualities.Clear();qualityMenu.Items.Clear();qualityButton.Content="画质";
+            _resumeAfterOpen=true;_transcodeAttempts=0;
             // 切换视频前先记录上一个视频的播放进度
             ReportPlaybackProgress();
             StopProgressReportTimer();
@@ -223,15 +231,15 @@ namespace Win115.Views
             int subtitleVersion = _subtitleSessionId;
 
             _viewModel.IsMediaLoading = true;
-            var item = lv.SelectedItem as MyFileItemModel;
             _viewModel.SelectedMediaItem = item;
 
             _currentPickCode = null;
             _lastReportedSeconds = -1;
             _watchEndReported = false;
 
-            if (item is null || item.PickCode.IsBlank())
+            if (item.PickCode.IsBlank())
             {
+                DiagnosticJournal.Record("player_load_error","player","warning",code:1);
                 App.DispatcherQueue?.TryEnqueue(async () =>
                 {
                     await ShowMessageBar("数据异常！", "错误", InfoBarSeverity.Error);
@@ -255,13 +263,17 @@ namespace Win115.Views
             bool code409ErrorShow = false;
             var reqPlay = new RestRequest(ApiResource.OpenVideoPlay);
             reqPlay.AddQueryParameter("pick_code", item.PickCode);
-        lab: resPlay = await App.ProApiClient.GetAsync(reqPlay,token);
+        lab:
+            DiagnosticJournal.Record("player_request","video");
+            resPlay = await App.ProApiClient.GetAsync(reqPlay,token);
             if (IsPlaybackSessionInvalid(token))
             {
                 return;
             }
             if (!resPlay.IsSuccessful || resPlay.Content.IsBlank())
             {
+                DiagnosticJournal.Record("player_load_error","video","error",code:(int)resPlay.StatusCode);
+                await ShowMessageBar($"播放地址请求失败（HTTP {(int)resPlay.StatusCode}）","播放",InfoBarSeverity.Error);
                 return;
             }
             ProResponseDTO<OpenVideoPlayDTO>? dtoPlay = null;
@@ -284,6 +296,8 @@ namespace Win115.Views
             }
             if (dtoPlay.State != true)
             {
+                DiagnosticJournal.Record("player_load_error","video","warning",code:dtoPlay.Code);
+                if(dtoPlay.Code!=409){await ShowMessageBar($"播放接口返回错误（{dtoPlay.Code}）","播放",InfoBarSeverity.Error);return;}
                 if (!code409ErrorShow)
                 {
                     App.DispatcherQueue?.TryEnqueue(async () =>
@@ -321,7 +335,8 @@ namespace Win115.Views
                 return;
             }
             _qualities=dtoPlay.Data.VideoUrl.Where(v=>!string.IsNullOrWhiteSpace(v.Url)).OrderByDescending(v=>v.DefinitionN??v.Definition??0).ToList();
-            if(_qualities.Count==0)return;
+            DiagnosticJournal.Record("player_sources","video",count:_qualities.Count);
+            if(_qualities.Count==0){await ShowMessageBar("服务器未返回有效播放地址。","播放",InfoBarSeverity.Warning);return;}
             var video=_qualities[0];
             PopulateQualityMenu(video);
             DiagnosticJournal.Record("player_quality","player",code:video.DefinitionN??video.Definition);
@@ -341,7 +356,10 @@ namespace Win115.Views
             }
 
             // 读取上次播放位置；读取失败时按 0 处理，不影响正常起播
-            long playTimeSeconds = await progressTask;
+            long playTimeSeconds=0;
+            try{playTimeSeconds=await progressTask.WaitAsync(TimeSpan.FromSeconds(2),token);}
+            catch(TimeoutException){DiagnosticJournal.Record("player_history_timeout","video","warning");}
+            catch(OperationCanceledException){return;}
             if (IsPlaybackSessionInvalid(token))
             {
                 return;
@@ -376,6 +394,7 @@ namespace Win115.Views
             if(IsPlaybackSessionInvalid(token))return;
             EnsurePlaybackEvents();
             sc.AutoPlay=true;
+            DiagnosticJournal.Record("player_source_attach","player");
             sc.Source = MediaSource.CreateFromUri(new Uri(videoUrl));
             ApplyVolume();
             _viewModel.IsMediaLoading = false;
@@ -384,20 +403,28 @@ namespace Win115.Views
             finally{if(!_isClosed&&selectionVersion==_selectionVersion)_viewModel.IsMediaLoading=false;}
         }
 
-        internal void SetSelectedItem(MyFileItemModel? selectedItem)
+        internal async Task OpenVideoAsync(MyFileItemModel selectedItem)
         {
-            if (selectedItem is null)
+            if(_isClosed)return;
+            // Resolve by stable file identity, never by object reference or a transient Items index.
+            var item=_playlist.FirstOrDefault(f=>!string.IsNullOrEmpty(selectedItem.Id)&&f.Id==selectedItem.Id)??selectedItem;
+            if(string.IsNullOrWhiteSpace(item.PickCode)&&!string.IsNullOrWhiteSpace(selectedItem.PickCode))item=selectedItem;
+            _suppressPlaylistSelection=true;
+            try
             {
-                _viewModel.IsMediaLoading = false;
-                return;
+                if(!lv.Items.Contains(item)){_playlist.Insert(0,item);lv.ItemsSource=_playlist.ToList();}
+                lv.SelectedItem=item;
+                DiagnosticJournal.Record("player_initial_selection","player",code:lv.SelectedItem is null?0:1,count:lv.Items.Count);
+                if(lv.SelectedItem!=null)lv.ScrollIntoView(item);
             }
-            int index = lv.Items.IndexOf(selectedItem);
-            if (index < 0)
-            {
-                return;
-            }
-            lv.SelectedIndex = index;
-            lv.ScrollIntoView(selectedItem);
+            catch(Exception ex){DiagnosticJournal.Record("player_initial_selection","player","warning",exception:ex);}
+            finally{_suppressPlaylistSelection=false;}
+            await StartPlaybackAsync(item);
+        }
+        internal async void SetSelectedItem(MyFileItemModel? selectedItem)
+        {
+            if(selectedItem is null){_viewModel.IsMediaLoading=false;return;}
+            await OpenVideoAsync(selectedItem);
         }
 
         private void RootGrid_Loaded(object sender, RoutedEventArgs e)
@@ -1426,15 +1453,25 @@ namespace Win115.Views
         }
         internal void SetPlaylist(IEnumerable<MyFileItemModel> items,MyFileItemModel current)
         {
-            DiagnosticJournal.Record("player_playlist","player");
             _playlist=items.Where(f=>f.IsMedia&&!string.IsNullOrWhiteSpace(f.PickCode)).DistinctBy(f=>f.Id).ToList();
-            if(!_playlist.Any(f=>f.Id==current.Id))_playlist.Insert(0,current);
-            _suppressPlaylistSelection=true;lv.ItemsSource=_playlist.ToList();_suppressPlaylistSelection=false;
+            int existing=_playlist.FindIndex(f=>!string.IsNullOrEmpty(current.Id)&&f.Id==current.Id);
+            if(existing>=0)_playlist[existing]=current;else _playlist.Insert(0,current);
+            DiagnosticJournal.Record("player_playlist","player",count:_playlist.Count);
+            _suppressPlaylistSelection=true;
+            try{lv.ItemsSource=_playlist.ToList();}finally{_suppressPlaylistSelection=false;}
         }
         private void PlaylistSearch_Changed(object sender,TextChangedEventArgs e){if(_playlist.Count==0)return;var current=_viewModel.SelectedMediaItem;var text=playlistSearch.Text.Trim();var items=_playlist.Where(f=>string.IsNullOrEmpty(text)||(f.Name??"").Contains(text,StringComparison.OrdinalIgnoreCase)).ToList();if(current is not null&&!items.Contains(current))items.Insert(0,current);_suppressPlaylistSelection=true;lv.ItemsSource=items;lv.SelectedItem=current;_suppressPlaylistSelection=false;}
         private void Previous_Click(object sender,RoutedEventArgs e)=>NavigatePlaylist(-1);
         private void Next_Click(object sender,RoutedEventArgs e)=>NavigatePlaylist(1);
-        private void NavigatePlaylist(int direction){int index=lv.SelectedIndex+direction;if(index>=0&&index<lv.Items.Count){lv.SelectedIndex=index;lv.ScrollIntoView(lv.SelectedItem);}}
+        private async void NavigatePlaylist(int direction)
+        {
+            if(_isClosed)return;
+            var items=lv.Items.OfType<MyFileItemModel>().ToList();
+            var current=_viewModel.SelectedMediaItem;
+            int index=items.FindIndex(f=>ReferenceEquals(f,current)||(!string.IsNullOrEmpty(current?.Id)&&f.Id==current.Id));
+            int next=index+direction;
+            if(index>=0&&next>=0&&next<items.Count)await OpenVideoAsync(items[next]);
+        }
         private void Shuffle_Click(object sender,RoutedEventArgs e){var current=_viewModel.SelectedMediaItem;_playlist=_playlist.OrderBy(_=>Random.Shared.Next()).ToList();_suppressPlaylistSelection=true;lv.ItemsSource=_playlist.ToList();lv.SelectedItem=current;_suppressPlaylistSelection=false;}
         private void AutoNext_Click(object sender,RoutedEventArgs e){_autoNext=sender is ToggleMenuFlyoutItem t&&t.IsChecked;}
         private void GestureToggle_Click(object sender,RoutedEventArgs e){_gesturesEnabled=sender is ToggleMenuFlyoutItem t&&t.IsChecked;FinishGesture();}
