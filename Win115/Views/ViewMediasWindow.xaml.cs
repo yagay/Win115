@@ -1632,6 +1632,9 @@ namespace Win115.Views
             // the settings group. Below the wide layout breakpoint, use a second
             // compact row, rather than clipping or hiding playback actions.
             bool wrap=width<700;
+            // Horizontal ScrollViewer measures its content with infinite width;
+            // explicitly match the viewport so star columns remain responsive.
+            buttonLayout.Width=Math.Max(300,width-12);
             if(_wrappedControls==wrap)return;
             _wrappedControls=wrap;
             Grid.SetRow(volumeGroup,0);
