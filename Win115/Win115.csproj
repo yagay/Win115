@@ -7,15 +7,30 @@
 		<ApplicationManifest>app.manifest</ApplicationManifest>
 		<Platforms>x64;ARM64</Platforms>
 		<RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
-		<PublishProfile>win-$(Platform).pubxml</PublishProfile>
+		<PublishProfile Condition="'$(StandaloneInstaller)' != 'true'">win-$(Platform).pubxml</PublishProfile>
 		<UseWinUI>true</UseWinUI>
 		<WinUISDKReferences>false</WinUISDKReferences>
-		<EnableMsixTooling>true</EnableMsixTooling>
+		<EnableMsixTooling Condition="'$(StandaloneInstaller)' != 'true'">true</EnableMsixTooling>
+		<EnableMsixTooling Condition="'$(StandaloneInstaller)' == 'true'">false</EnableMsixTooling>
 		<Nullable>enable</Nullable>
 		<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
 		<LangVersion>latest</LangVersion>
 		<Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\.version').Trim())</Version>
 	</PropertyGroup>
+	<PropertyGroup Condition="'$(StandaloneInstaller)' == 'true'">
+		<WindowsPackageType>None</WindowsPackageType>
+		<AppxPackage>false</AppxPackage>
+		<GenerateAppxPackageOnBuild>false</GenerateAppxPackageOnBuild>
+		<AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
+		<GenerateTemporaryStoreCertificate>false</GenerateTemporaryStoreCertificate>
+		<SelfContained>true</SelfContained>
+		<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+		<PublishReadyToRun>false</PublishReadyToRun>
+		<PublishTrimmed>false</PublishTrimmed>
+	</PropertyGroup>
+	<ItemGroup Condition="'$(StandaloneInstaller)' == 'true'">
+		<AppxManifest Remove="Package.appxmanifest" />
+	</ItemGroup>
 	<ItemGroup>
 	  <Content Remove="Assets\favicon.png" />
 	</ItemGroup>

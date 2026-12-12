@@ -21,17 +21,18 @@ jobs:
         shell: pwsh
         run: |
           $publish = Join-Path $env:GITHUB_WORKSPACE 'artifacts\publish'
-          # Build, not Publish: the latter imports the project's MSIX packaging targets.
-          msbuild Win115/Win115.csproj /restore /t:Build /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:WindowsPackageType=None /p:AppxPackage=false /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false /p:SelfContained=true /p:WindowsAppSDKSelfContained=true /p:PublishReadyToRun=false /p:PublishTrimmed=false /p:PublishSingleFile=false /m /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
+          $args = @('Win115/Win115.csproj','/restore','/p:StandaloneInstaller=true','/p:EnableMsixTooling=false','/p:WindowsPackageType=None','/p:AppxPackage=false','/p:GenerateAppxPackageOnBuild=false','/p:AppxPackageSigningEnabled=false','/p:Platform=x64','/p:RuntimeIdentifier=win-x64','/p:SelfContained=true','/p:WindowsAppSDKSelfContained=true','/p:PublishReadyToRun=false','/p:PublishTrimmed=false','/m','/verbosity:minimal')
+          & msbuild @args /p:Configuration=Release
+          if ($LASTEXITCODE -ne 0) { throw "Unpackaged build failed: $LASTEXITCODE" }
           $build = Join-Path $env:GITHUB_WORKSPACE 'Win115\bin\x64\Release\net10.0-windows10.0.19041.0\win-x64'
           if (!(Test-Path (Join-Path $build 'Win115.exe'))) { throw "Build output not found: $build" }
           New-Item -ItemType Directory -Force $publish | Out-Null
           Copy-Item -Path (Join-Path $build '*') -Destination $publish -Recurse -Force
-          foreach ($file in @('Win115.exe','Win115.dll','Win115.runtimeconfig.json','Win115.deps.json','coreclr.dll','hostfxr.dll','Microsoft.UI.Xaml.dll','resources.pri')) {
+          Get-ChildItem $publish -File | Select-Object Name,Length | Format-Table
+          foreach ($file in @('Win115.exe','Win115.dll','Win115.runtimeconfig.json','Win115.deps.json','coreclr.dll','hostfxr.dll','Microsoft.UI.Xaml.dll')) {
             if (!(Test-Path (Join-Path $publish $file))) { throw "Required runtime or application file missing: $file" }
           }
-          Get-ChildItem $publish -File | Measure-Object Length -Sum | Format-List
+          if (!(Test-Path (Join-Path $publish 'resources.pri')) -and !(Test-Path (Join-Path $publish 'Win115.pri'))) { throw 'WinUI resource index missing (resources.pri or Win115.pri)' }
       - name: Upload standalone Windows client
         uses: actions/upload-artifact@v4
         with:
