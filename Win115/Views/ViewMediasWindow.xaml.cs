@@ -93,7 +93,6 @@ namespace Win115.Views
         /// </summary>
         private string? _currentPickCode;
         private string _progressAccount="";
-        private long _lastLocalProgressTick;
         private long _lastCloudProgressTick;
 
         /// <summary>
@@ -258,7 +257,7 @@ namespace Win115.Views
 
             _currentPickCode = item.PickCode;
             _progressAccount=_user?.UserId??"";
-            _lastLocalProgressTick=0;_lastCloudProgressTick=0;
+            _lastCloudProgressTick=0;
             item.RestoreWatchProgress(_progressAccount);
 
             // 字幕与播放地址并行加载，视频起播后字幕会立即生效
@@ -370,8 +369,8 @@ namespace Win115.Views
             long playTimeSeconds=item.WatchProgress?.Completed==true?0:item.WatchProgress?.Seconds??0;
             try{playTimeSeconds=await progressTask.WaitAsync(TimeSpan.FromSeconds(2),token);}
             catch(TimeoutException){DiagnosticJournal.Record("player_history_timeout","video","warning");}
-            catch(Exception ex){DiagnosticJournal.Record("player_progress_error","video","warning",exception:ex);}
             catch(OperationCanceledException){return;}
+            catch(Exception ex){DiagnosticJournal.Record("player_progress_error","video","warning",exception:ex);}
             if (IsPlaybackSessionInvalid(token))
             {
                 return;
@@ -2153,7 +2152,6 @@ namespace Win115.Views
             if(changed)
             {
                 previous=PlaybackProgressStore.SaveLocal(_progressAccount,pickCode!,progressSeconds,durationSeconds,effectiveWatchEnd);
-                _lastLocalProgressTick=now;
             }
             if(item is not null&&item.PickCode==pickCode)item.WatchProgress=previous;
             _watchEndReported=effectiveWatchEnd;
