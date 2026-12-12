@@ -20,6 +20,7 @@ public static class DiagnosticJournal
     private static readonly object Gate=new();
     private static readonly string Session=DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff")+"-"+Guid.NewGuid().ToString("N")[..8];
     private static readonly Queue<Entry> Memory=new();
+    private static readonly Queue<Entry> Pending=new();
     private static string? _directory;
     private static int _part;
     private static long _sequence;
@@ -30,7 +31,7 @@ public static class DiagnosticJournal
     public sealed record JournalStatus(string? Directory,bool DiskHealthy,int BufferedEvents,int Files);
     private static readonly HashSet<string> Events=new(StringComparer.Ordinal){
         "app_start","app_ready","app_exit","app_unhandled","task_unobserved","app_start_failed",
-        "legacy_error","legacy_trace","api_request","api_response","api_error","api_cancel","api_retry","auth_refresh_start","auth_refresh_result","auth_refresh_error",
+        "legacy_error","legacy_trace","api_request","api_response","api_error","api_cancel","api_retry","api_business_error","auth_refresh_start","auth_refresh_result","auth_refresh_error",
         "filter_apply","filter_local","filter_source","filter_page_start","filter_page","filter_result","filter_page_error","filter_cancel","filter_complete",
         "player_select","player_open","player_failed","player_end","player_close","player_quality","player_speed","player_seek","player_gesture","player_playlist","player_transcode","player_load_error","player_subtitle",
         "download_start","download_result","download_retry","download_error","upload_start","upload_result","upload_retry","upload_error","diagnostic_export","diagnostic_clear"
@@ -77,7 +78,9 @@ public static class DiagnosticJournal
             {
                 var entry=new Entry(DateTimeOffset.UtcNow,Session,++_sequence,level,evt,operation,code,count,offset,elapsedMs,SafeIdentifier(exception?.GetType().Name),exception?.HResult,Site(exception,member));
                 Memory.Enqueue(entry);while(Memory.Count>MaxMemory)Memory.Dequeue();
-                _healthy=Write(entry,critical);
+                Pending.Enqueue(entry);while(Pending.Count>MaxMemory)Pending.Dequeue();
+                while(Pending.Count>0){if(!Write(Pending.Peek(),critical)){_healthy=false;return;}Pending.Dequeue();}
+                _healthy=true;
             }
         }catch{}
     }
@@ -131,12 +134,12 @@ public static class DiagnosticJournal
     }
     public static void Clear()
     {
-        lock(Gate){foreach(var path in new[]{PreferredDirectory,FallbackDirectory}.Distinct().SelectMany(Files))try{File.Delete(path);}catch{}Memory.Clear();_part++;Record("diagnostic_clear","diagnostic");}
+        lock(Gate){foreach(var path in new[]{PreferredDirectory,FallbackDirectory}.Distinct().SelectMany(Files))try{File.Delete(path);}catch{}Memory.Clear();Pending.Clear();_part++;Record("diagnostic_clear","diagnostic");}
     }
     public static string ApiOperation(Uri? uri)
     {
         // Only return fixed categories, never the URI itself.
-        var path=uri?.AbsolutePath.ToLowerInvariant()??"";
+        var path=uri?.IsAbsoluteUri==true?uri.AbsolutePath.ToLowerInvariant():"";
         if(path.Contains("/ufile/files"))return "directory";
         if(path.Contains("/ufile/search"))return "search";
         if(path.Contains("/auth/")||path.Contains("token")||path.Contains("qrcode"))return "auth";

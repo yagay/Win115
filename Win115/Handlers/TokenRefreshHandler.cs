@@ -152,6 +152,7 @@ namespace Win115.Handlers
                 }
                 if (newToken.Data.AccessToken.IsBlank() || newToken.Data.RefreshToken.IsBlank())
                 {
+                    DiagnosticJournal.Record("auth_refresh_result","auth","warning",code:0);
                     return false;
                 }
                 await SaveTokensAsync(newToken.Data.AccessToken, newToken.Data.ExpiresIn, newToken.Data.RefreshToken);

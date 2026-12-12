@@ -546,6 +546,7 @@ namespace Win115.Views
         /// </summary>
         private async Task LoadSubtitleTracksAsync(string pickCode, int version, CancellationToken token)
         {
+            DiagnosticJournal.Record("player_subtitle","subtitle",code:1);
             RunOnUiThread(() =>
             {
                 if (version != _subtitleSessionId)
@@ -750,6 +751,7 @@ namespace Win115.Views
         /// </summary>
         private async Task ApplySubtitleOptionAsync(SubtitleOptionModel option, int version)
         {
+            DiagnosticJournal.Record("player_subtitle","subtitle",code:2);
             OpenVideoSubtitleItemDTO? item = option.Item;
             if (item is null || string.IsNullOrWhiteSpace(item.Url))
             {
@@ -1250,6 +1252,7 @@ namespace Win115.Views
         /// </summary>
         private void SeekRelative(TimeSpan offset)
         {
+            DiagnosticJournal.Record("player_seek","player",code:(long)offset.TotalSeconds);
             MediaPlayer? player = sc.MediaPlayer;
             if (player is null)
             {
@@ -1393,6 +1396,7 @@ namespace Win115.Views
         {
             if(!_pointerDown||e.Pointer.PointerId!=_gesturePointer)return;
             bool drag=_dragged,held=_holding;
+            if(drag||held)DiagnosticJournal.Record("player_gesture","player",code:held?2:_gestureTarget.HasValue?1:3);
             if(drag&&_gestureTarget.HasValue&&sc.MediaPlayer is not null)sc.MediaPlayer.PlaybackSession.Position=_gestureTarget.Value;
             FinishGesture();videoHitArea.ReleasePointerCapture(e.Pointer);if(drag||held)e.Handled=true;
         }

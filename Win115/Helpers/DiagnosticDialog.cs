@@ -23,14 +23,16 @@ public static class DiagnosticDialog
         var confirm=new CheckBox{Content="确认清除全部诊断历史（不删除网盘文件）",IsChecked=false};
         string SelectedLevel()=>level.SelectedIndex switch{1=>"warning",2=>"error",3=>"info",_=>"all"};
         void Refresh(){var s=DiagnosticJournal.Status();status.Text=$"磁盘记录：{(s.DiskHealthy?"正常":"不可用，内存缓冲仍在工作")} · {s.Files} 个文件 · {s.BufferedEvents} 条内存事件\n{s.Directory??DiagnosticJournal.PreferredDirectory}";}
-        async Task Run(Func<Task> task){actions.IsEnabled=false;more.IsEnabled=false;try{await task();}catch(Exception){result.Text="操作失败，请尝试打开诊断目录。";}finally{actions.IsEnabled=true;more.IsEnabled=true;Refresh();}}
+        bool busy=false;
+        async Task Run(Func<Task> task){if(busy)return;busy=true;foreach(var row in new[]{actions,more})foreach(var child in row.Children)if(child is Button b)b.IsEnabled=false;try{await task();}catch(Exception ex){DiagnosticJournal.Record("legacy_error","diagnostic","error",exception:ex);result.Text="操作失败，请尝试打开诊断目录。";}finally{busy=false;foreach(var row in new[]{actions,more})foreach(var child in row.Children)if(child is Button b)b.IsEnabled=true;Refresh();}}
         void AddButton(StackPanel row,string label,Func<Task> action){var b=new Button{Content=label};b.Click+=async(_,_)=>await Run(action);row.Children.Add(b);}
         AddButton(actions,"另存为 JSON",async()=>{
             var picker=new FileSavePicker{SuggestedFileName=$"Win115-diagnostic-{DateTime.Now:yyyyMMdd-HHmmss}"};
             picker.FileTypeChoices.Add("JSON 诊断报告",new[]{".json"});
             WinRT.Interop.InitializeWithWindow.Initialize(picker,hwnd);
             var file=await picker.PickSaveFileAsync();if(file is null)return;
-            var json=await Task.Run(()=>DiagnosticJournal.Export(previous.IsChecked==true,SelectedLevel()));
+            var include=previous.IsChecked==true;var selected=SelectedLevel();
+            var json=await Task.Run(()=>DiagnosticJournal.Export(include,selected));
             await Windows.Storage.FileIO.WriteTextAsync(file,json);
             DiagnosticJournal.Record("diagnostic_export","diagnostic");result.Text="已保存："+file.Path;
         });
@@ -39,6 +41,7 @@ public static class DiagnosticDialog
         AddButton(more,"打开诊断目录",()=>{var path=DiagnosticJournal.Status().Directory??DiagnosticJournal.PreferredDirectory;Directory.CreateDirectory(path);Process.Start(new ProcessStartInfo{FileName=path,UseShellExecute=true});return Task.CompletedTask;});
         AddButton(more,"清除日志",()=>{if(confirm.IsChecked!=true){result.Text="请先勾选清除确认。";return Task.CompletedTask;}DiagnosticJournal.Clear();preview.Text="";confirm.IsChecked=false;result.Text="已请求清除历史日志。";return Task.CompletedTask;});
         AddButton(more,"刷新状态",()=>{Refresh();return Task.CompletedTask;});
+        AddButton(more,"旧版日志目录",()=>{var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Win115","Logs");if(!Directory.Exists(path)){result.Text="没有旧版日志。";return Task.CompletedTask;}Process.Start(new ProcessStartInfo{FileName=path,UseShellExecute=true});result.Text="旧版日志可能含隐私，请勿直接分享。";return Task.CompletedTask;});
         panel.Children.Add(status);panel.Children.Add(previous);panel.Children.Add(level);panel.Children.Add(actions);panel.Children.Add(preview);panel.Children.Add(more);panel.Children.Add(confirm);panel.Children.Add(result);
         panel.Children.Add(new TextBlock{Text="自动保留每个目录最近8个日志文件，每个约2MiB。导出不包含原始请求、文件名、账号或登录凭证。旧版原始日志不随报告导出。",TextWrapping=TextWrapping.Wrap});
         Refresh();

@@ -367,6 +367,7 @@ namespace Win115.ViewModels
             }
             catch (Exception ex)
             {
+                DiagnosticJournal.Record("download_error","download","error",exception:ex);
                 entity.State = DownloadTaskStateEnum.Failed;
                 collection.Update(entity);
                 App.DispatcherQueue?.TryEnqueue(() => task.State = DownloadTaskStateEnum.Failed);

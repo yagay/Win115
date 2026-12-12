@@ -35,9 +35,10 @@ namespace Win115.Handlers
                     return response;
                 }
 
+                var status=(int)response.StatusCode;
                 response.Dispose();
                 var delay = GetBackoffDelay(retryCount);
-                DiagnosticJournal.Record("api_retry",DiagnosticJournal.ApiOperation(request.RequestUri),"warning",code:(int)response.StatusCode,count:retryCount+1,elapsedMs:(long)delay.TotalMilliseconds);
+                DiagnosticJournal.Record("api_retry",DiagnosticJournal.ApiOperation(request.RequestUri),"warning",code:status,count:retryCount+1,elapsedMs:(long)delay.TotalMilliseconds);
                 await LogHelper.Trace(
                     $"API rate limit detected. Retrying in {delay.TotalSeconds:F1}s " +
                     $"(attempt {retryCount + 1}/{ApiSettings.MaxRateLimitRetries}).");
@@ -98,7 +99,13 @@ namespace Win115.Handlers
             try
             {
                 using var document = JsonDocument.Parse(content);
-                return HasRateLimitCode(document.RootElement);
+                var root=document.RootElement;
+                if(root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("state",out var state)&&(state.ValueKind==JsonValueKind.False||(state.ValueKind==JsonValueKind.Number&&state.TryGetInt32(out var flag)&&flag==0)))
+                {
+                    long? code=null;foreach(var name in new[]{"code","errno"})if(root.TryGetProperty(name,out var value)){if(value.ValueKind==JsonValueKind.Number&&value.TryGetInt64(out var n)){code=n;break;}if(value.ValueKind==JsonValueKind.String&&long.TryParse(value.GetString(),out n)){code=n;break;}}
+                    DiagnosticJournal.Record("api_business_error",DiagnosticJournal.ApiOperation(response.RequestMessage?.RequestUri),"warning",code:code);
+                }
+                return HasRateLimitCode(root);
             }
             catch (JsonException)
             {
