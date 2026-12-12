@@ -240,6 +240,7 @@ namespace Win115.ViewModels
 
         private async Task DownloadFileAsync(DownloadItemModel task)
         {
+            DiagnosticJournal.Record("download_start","download");
             if (task.State != DownloadTaskStateEnum.Queued)
             {
                 return;
@@ -612,6 +613,7 @@ namespace Win115.ViewModels
 
         public async Task RetryTaskAsync(DownloadItemModel task)
         {
+            DiagnosticJournal.Record("download_retry","download");
             var retryTasks = task.IsFolder
                 ? DownloadItems.Where(item => item.ParentTaskId == task.TaskId
                     && item.State is DownloadTaskStateEnum.Failed or DownloadTaskStateEnum.Canceled).ToList()

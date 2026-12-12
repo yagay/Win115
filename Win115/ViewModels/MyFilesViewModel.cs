@@ -110,6 +110,7 @@ namespace Win115.ViewModels
         public async Task ApplyFiltersAsync(FileFilterOptions filter)
         {
             if(!User.IsLogin)return;
+            DiagnosticJournal.Record("filter_apply","filter",code:filter.Type,count:filter.Recursive?1:0);
             Filters=filter;SelectedFileItems.Clear();HasSelectedItems=false;IsCheckAll=false;
             if(FileItems.SameSource(PathItems.Last().Id,SortDirection,SortField,filter)){FileItems.ApplyLocal(filter);return;}
             await RefreshFiles();

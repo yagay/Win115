@@ -207,6 +207,7 @@ namespace Win115.Views
             _holdTimer.Stop();_holding=false;_pointerDown=false;_loopA=null;_loopB=null;_qualities.Clear();qualityMenu.Items.Clear();qualityButton.Content="画质";
             _resumeAfterOpen=true;_transcodeAttempts=0;
             var selectionVersion=++_selectionVersion;
+            DiagnosticJournal.Record("player_select","player");
             try {
             // 切换视频前先记录上一个视频的播放进度
             ReportPlaybackProgress();
@@ -304,6 +305,7 @@ namespace Win115.Views
                     {
                         return;
                     }
+                    DiagnosticJournal.Record("player_transcode","video","warning",code:409,count:_transcodeAttempts+1);
                     if(++_transcodeAttempts<20){code409ErrorShow=true;goto lab;}
                     await ShowMessageBar("转码尚未完成，请稍后重试。","播放",InfoBarSeverity.Warning);
                 }
@@ -322,6 +324,7 @@ namespace Win115.Views
             if(_qualities.Count==0)return;
             var video=_qualities[0];
             PopulateQualityMenu(video);
+            DiagnosticJournal.Record("player_quality","player",code:video.DefinitionN??video.Definition);
             videoUrl = video.Url;
             if (videoUrl.IsBlank())
             {
@@ -377,7 +380,7 @@ namespace Win115.Views
             ApplyVolume();
             _viewModel.IsMediaLoading = false;
             _viewModel.UpdateUI(true);
-            }catch(OperationCanceledException){}catch(Exception){if(!_isClosed&&selectionVersion==_selectionVersion)await ShowMessageBar("视频加载失败，请重试。","播放",InfoBarSeverity.Error);}
+            }catch(OperationCanceledException){}catch(Exception ex){DiagnosticJournal.Record("player_load_error","player","error",exception:ex);if(!_isClosed&&selectionVersion==_selectionVersion)await ShowMessageBar("视频加载失败，请重试。","播放",InfoBarSeverity.Error);}
             finally{if(!_isClosed&&selectionVersion==_selectionVersion)_viewModel.IsMediaLoading=false;}
         }
 
@@ -431,6 +434,7 @@ namespace Win115.Views
 
         private void ViewMediasWindow_Closed(object sender, WindowEventArgs args)
         {
+            DiagnosticJournal.Record("player_close","player");
             // 关闭窗口时记录一次播放进度；必须在释放播放器之前读取当前位置
             ReportPlaybackProgress();
             StopProgressReportTimer();
@@ -1396,7 +1400,7 @@ namespace Win115.Views
         private void FinishGesture(){_holdTimer.Stop();_pointerDown=false;if(_holding&&sc.MediaPlayer is not null)sc.MediaPlayer.PlaybackSession.PlaybackRate=_speed;_holding=false;_gestureTarget=null;gestureHint.Visibility=Visibility.Collapsed;SaveVolumeSetting();}
         private void GestureWheel(object sender,PointerRoutedEventArgs e){if(!_gesturesEnabled||_controlsLocked)return;SetGestureVolume(_volume+Math.Sign(e.GetCurrentPoint(videoHitArea).Properties.MouseWheelDelta)*0.05);SaveVolumeSetting();e.Handled=true;}
         private void SetGestureVolume(double value){_volume=Math.Clamp(value,0,1);_suppressVolumeChange=true;sliderVolume.Value=_volume*100;_suppressVolumeChange=false;UpdateVolumeUi(_volume*100);ApplyVolume();_volumeSettingDirty=true;}
-        private void SetSpeed(double value){_speed=Math.Clamp(value,0.25,5);if(sc.MediaPlayer is not null)sc.MediaPlayer.PlaybackSession.PlaybackRate=_speed;speedButton.Content=$"{_speed:0.##}×";}
+        private void SetSpeed(double value){_speed=Math.Clamp(value,0.25,5);DiagnosticJournal.Record("player_speed","player",code:(long)(_speed*100));if(sc.MediaPlayer is not null)sc.MediaPlayer.PlaybackSession.PlaybackRate=_speed;speedButton.Content=$"{_speed:0.##}×";}
         private void Speed_Click(object sender,RoutedEventArgs e){if(sender is MenuFlyoutItem item&&double.TryParse(item.Tag?.ToString(),NumberStyles.Float,CultureInfo.InvariantCulture,out var value))SetSpeed(value);}
         private async void CustomSpeed_Click(object sender,RoutedEventArgs e){var number=new NumberBox{Minimum=0.25,Maximum=5,Value=_speed,SmallChange=0.25};var d=new ContentDialog{XamlRoot=rootGrid.XamlRoot,Title="自定义倍速",Content=number,PrimaryButtonText="应用",CloseButtonText="取消"};if(await d.ShowAsync()==ContentDialogResult.Primary&&!double.IsNaN(number.Value))SetSpeed(number.Value);}
         private void PopulateQualityMenu(OpenVideoPlayDTO.VideoUrlItemDTO selected)
@@ -1412,11 +1416,13 @@ namespace Win115.Views
             try{
                 var old=sc.MediaPlayer;var position=old.PlaybackSession.Position;_resumeAfterOpen=old.PlaybackSession.PlaybackState==MediaPlaybackState.Playing;
                 ReportPlaybackProgress();ResetProgressUi();DetachPlaybackEvents();old.Pause();old.Source=null;sc.SetMediaPlayer(null);old.Dispose();
+                DiagnosticJournal.Record("player_quality","player",code:q.DefinitionN??q.Definition);
                 EnsurePlaybackEvents();var player=sc.MediaPlayer!;sc.AutoPlay=false;player.AutoPlay=false;_pendingSeekSeconds=(long)position.TotalSeconds;sc.Source=MediaSource.CreateFromUri(new Uri(q.Url));qualityButton.Content=QualityName(q);
             }catch{await ShowMessageBar("画质切换失败，请重试。","播放",InfoBarSeverity.Warning);}finally{_qualityChanging=false;}
         }
         internal void SetPlaylist(IEnumerable<MyFileItemModel> items,MyFileItemModel current)
         {
+            DiagnosticJournal.Record("player_playlist","player");
             _playlist=items.Where(f=>f.IsMedia&&!string.IsNullOrWhiteSpace(f.PickCode)).DistinctBy(f=>f.Id).ToList();
             if(!_playlist.Any(f=>f.Id==current.Id))_playlist.Insert(0,current);
             _suppressPlaylistSelection=true;lv.ItemsSource=_playlist.ToList();_suppressPlaylistSelection=false;
@@ -1778,6 +1784,7 @@ namespace Win115.Views
 
         private void MediaPlayer_MediaOpened(MediaPlayer sender, object args)
         {
+            DiagnosticJournal.Record("player_open","player");
             int sessionId = _playbackSessionId;
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -1802,6 +1809,7 @@ namespace Win115.Views
 
         private void MediaPlayer_MediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
         {
+            DiagnosticJournal.Record("player_failed","player","error",code:(int)args.Error);
             int sessionId = _playbackSessionId;
             DispatcherQueue.TryEnqueue(async () =>
             {
@@ -1822,6 +1830,7 @@ namespace Win115.Views
 
         private void MediaPlayer_MediaEnded(MediaPlayer sender, object args)
         {
+            DiagnosticJournal.Record("player_end","player");
             int sessionId = _playbackSessionId;
             DispatcherQueue.TryEnqueue(() =>
             {

@@ -48,6 +48,8 @@ namespace Win115.Views
             CurrentVersionText.Text = $"当前版本：{App.Resolve<UpdateService>().CurrentVersion}";
         }
 
+        private async void Diagnostics_Click(object sender,RoutedEventArgs e){try{await DiagnosticDialog.ShowAsync(XamlRoot,App.WindowHandle);}catch(Exception ex){DiagnosticJournal.Record("legacy_error","diagnostic","error",exception:ex);}}
+
         private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
         {
             CheckUpdateButton.IsEnabled = false;

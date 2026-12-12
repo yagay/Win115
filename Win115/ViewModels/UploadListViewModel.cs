@@ -294,9 +294,11 @@ namespace Win115.ViewModels
 
         private async Task RunUploadTaskAsync(UploadItemModel task)
         {
+            DiagnosticJournal.Record("upload_start","upload");
             try
             {
                 await UploadFileAsync(task);
+                DiagnosticJournal.Record("upload_result","upload",code:(int)task.State);
                 if (task.State is UploadTaskStateEnum.CalcHash or UploadTaskStateEnum.Uploading)
                 {
                     await App.DispatcherQueue!.EnqueueAsync(() => task.State = UploadTaskStateEnum.Failed);
@@ -304,6 +306,7 @@ namespace Win115.ViewModels
             }
             catch (Exception ex)
             {
+                DiagnosticJournal.Record("upload_error","upload","error",exception:ex);
                 await LogHelper.Error(ex);
                 await App.DispatcherQueue!.EnqueueAsync(() => task.State = UploadTaskStateEnum.Failed);
             }
@@ -319,6 +322,7 @@ namespace Win115.ViewModels
                         var maxRetry = Math.Clamp(_system.UploadMaxRetry, 0, UploadSettings.MaxRetry);
                         if (retryCount < maxRetry)
                         {
+                            DiagnosticJournal.Record("upload_retry","upload","warning",count:retryCount+1);
                             _retryCounts[task] = retryCount + 1;
                             await App.DispatcherQueue!.EnqueueAsync(() => task.State = UploadTaskStateEnum.Queued);
                         }

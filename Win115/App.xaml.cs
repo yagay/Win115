@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Win115.Enums;
 using Win115.Handlers;
+using Win115.Helpers;
 using Win115.Models;
 using Win115.Services;
 using Win115.ViewModels;
@@ -28,6 +29,7 @@ namespace Win115
         public static string CodeVerifier { get; set; } = string.Empty;
         public static RestClient LoginClient { get; } = new RestClient(new RestClientOptions("https://passportapi.115.com")
         {
+            ConfigureMessageHandler = h=>new DiagnosticHttpHandler{InnerHandler=h},
             UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0",
         }, configureSerialization: s => s.UseSystemTextJson());
         public static RestClient ProApiClient { get; } = new RestClient(new RestClientOptions("https://proapi.115.com")
@@ -35,11 +37,12 @@ namespace Win115
             ConfigureMessageHandler = h => 
             {
                 var tokenHandler = new TokenRefreshHandler { InnerHandler = h };
-                return new ApiRateLimitHandler { InnerHandler = tokenHandler };
+                return new DiagnosticHttpHandler { InnerHandler = new ApiRateLimitHandler { InnerHandler = tokenHandler } };
             }
         }, configureSerialization: s => s.UseSystemTextJson());
         public static RestClient QrCodeClient { get; } = new RestClient(new RestClientOptions("https://qrcodeapi.115.com")
         {
+            ConfigureMessageHandler = h=>new DiagnosticHttpHandler{InnerHandler=h},
             UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0",
         }, configureSerialization: s => s.UseSystemTextJson());
         public static XamlRoot? XamlRoot => _window?.Content.XamlRoot;
@@ -56,6 +59,8 @@ namespace Win115
         /// </summary>
         public App()
         {
+            DiagnosticJournal.Initialize();
+            UnhandledException+=(_,e)=>DiagnosticJournal.Record("app_unhandled","app","error",exception:e.Exception,critical:true);
             InitializeComponent();
         }
 
@@ -65,6 +70,7 @@ namespace Win115
         /// <param name="args">Details about the launch request and process.</param>
         protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
         {
+            try {
             DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             _mainInstance = AppInstance.FindOrRegisterForKey("Win115.MainInstance");
             if (!_mainInstance.IsCurrent)
@@ -114,6 +120,7 @@ namespace Win115
             _window.Activate();
             WindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(_window);
             Resources["ContentDialogMaxWidth"] = 99999d;
+            DiagnosticJournal.Record("app_ready","app");
             _ = Resolve<UpdateService>().CheckForUpdatesAsync();
 
             if (_isActivationPending)
@@ -121,6 +128,7 @@ namespace Win115
                 ((MainWindow)_window).ShowAndActivate();
                 _isActivationPending = false;
             }
+            }catch(Exception ex){DiagnosticJournal.Record("app_start_failed","app","error",exception:ex,critical:true);try{_window=new DiagnosticRecoveryWindow();_window.Activate();}catch{throw;}}
         }
 
         private void MainInstance_Activated(object? sender, AppActivationArguments args)

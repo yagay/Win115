@@ -1,84 +1,16 @@
 using System;
-using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
-using Tanovo.ExtensionMethods;
 
 namespace Win115.Helpers
 {
+    // Existing call sites are retained, but arbitrary messages are never stored:
+    // old raw logs may contain private request data and are not included in exports.
     public static class LogHelper
     {
-        private static string LogPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Win115", "Logs");
-
-        public static async Task Error(string trae) 
-        {
-            if (!Directory.Exists(LogPath))
-            {
-                try
-                {
-                    Directory.CreateDirectory(LogPath);
-                }
-                catch
-                {
-                    return;
-                }
-            }
-            try
-            {
-                var t = DateTime.Now;
-                await using var fs = new FileStream(@$"{LogPath}/Log-ERR-{t:yyyy-MM-dd}.txt", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-                fs.Position = fs.Length;
-                await fs.WriteAsync($"{t:yyyy-MM-dd HH:mm:ss.ffff}|ERR|{trae}{Environment.NewLine}".GetBytes());
-                await fs.FlushAsync();
-            }
-            catch
-            {
-                // ignored
-            }
-        }
-
-        public static async Task Error(Exception err) 
-        {
-            await Error(err.Message);
-            if (err.StackTrace.IsNotBlank())
-            {
-                await Error(err.StackTrace);
-            }
-        }
-
-        public static async Task Trace(string trace) 
-        {
-            if (!Directory.Exists(LogPath))
-            {
-                try
-                {
-                    Directory.CreateDirectory(LogPath);
-                }
-                catch
-                {
-                    return;
-                }
-            }
-            try
-            {
-                var t = DateTime.Now;
-                await using var fs = new FileStream(@$"{LogPath}/Log-TRA-{t:yyyy-MM-dd}.txt", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-                fs.Position = fs.Length;
-                await fs.WriteAsync($"{t:yyyy-MM-dd HH:mm:ss.ffff}|TRA|{trace}{Environment.NewLine}".GetBytes());
-                await fs.FlushAsync();
-            }
-            catch
-            {
-                // ignored
-            }
-        }
-
-        public static async Task Trace(Exception err) 
-        {
-            await Trace(err.Message);
-            if (err.StackTrace.IsNotBlank())
-            {
-                await Trace(err.StackTrace);
-            }
-        }
+        public static Task Error(string trace,[CallerMemberName]string member=""){DiagnosticJournal.Record("legacy_error","other","error",member:member);return Task.CompletedTask;}
+        public static Task Error(Exception err,[CallerMemberName]string member=""){DiagnosticJournal.Record("legacy_error","other","error",exception:err,member:member);return Task.CompletedTask;}
+        public static Task Trace(string trace,[CallerMemberName]string member=""){DiagnosticJournal.Record("legacy_trace","other",member:member);return Task.CompletedTask;}
+        public static Task Trace(Exception err,[CallerMemberName]string member=""){DiagnosticJournal.Record("legacy_trace","other",exception:err,member:member);return Task.CompletedTask;}
     }
 }

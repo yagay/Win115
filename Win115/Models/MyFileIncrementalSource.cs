@@ -1,3 +1,4 @@
+using Win115.Helpers;
 using CommunityToolkit.WinUI.Collections;
 using Microsoft.UI.Xaml.Controls;
 using RestSharp;
@@ -55,6 +56,7 @@ namespace Win115.Models
             if(_filter.NativeFolders)req.AddQueryParameter("nf",1);
             if(_filter.NativeStar)req.AddQueryParameter("star",1);
 
+            DiagnosticJournal.Record("filter_source","directory",code:_filter.NativeType,count:_filter.Recursive?1:0,offset:offset);
             var res = await App.ProApiClient.GetAsync(req,cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (!res.IsSuccessful || res.Content.IsBlank())
@@ -72,6 +74,7 @@ namespace Win115.Models
             }
             if (dto.State != true)
             {
+                DiagnosticJournal.Record("api_error","directory","warning",code:dto.Code,offset:offset);
                 App.DispatcherQueue?.TryEnqueue(async () =>
                 {
                     await App.ShowMessageBar(dto.Message ?? "未知错误", "错误", InfoBarSeverity.Error, autoClose: TimeSpan.FromSeconds(5));

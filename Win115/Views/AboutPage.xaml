@@ -34,6 +34,7 @@
                     <TextBlock Text="检查更新" />
                 </StackPanel>
             </Button>
+            <Button Height="32" Click="Diagnostics_Click" Content="日志与诊断" />
             <Button Height="32" Click="OpenMicrosoftStore_Click">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon FontSize="14" Glyph="&#xE719;" />

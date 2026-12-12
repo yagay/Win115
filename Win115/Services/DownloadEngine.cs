@@ -13,6 +13,7 @@ using Microsoft.Win32.SafeHandles;
 using Win115.Entities;
 using Win115.Enums;
 using Win115.Handlers;
+using Win115.Helpers;
 using Win115.Models;
 
 namespace Win115.Services
@@ -67,6 +68,7 @@ namespace Win115.Services
             Func<DownloadProgress, Task> reportProgressAsync,
             CancellationToken cancellationToken = default)
         {
+            DiagnosticJournal.Record("download_start","download",count:expectedSize);
             if (expectedSize <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(expectedSize));
@@ -153,6 +155,7 @@ namespace Win115.Services
                 // 应用退出时界面可能已销毁，收尾上报失败不应影响下载结果。
             }
 
+            DiagnosticJournal.Record("download_result","download",code:isCompleted?1:0,count:downloaded);
             return new DownloadResult(isCompleted, downloaded, totalBytes, CloneSegments(segments));
         }
 

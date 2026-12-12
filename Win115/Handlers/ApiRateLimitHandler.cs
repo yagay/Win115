@@ -37,6 +37,7 @@ namespace Win115.Handlers
 
                 response.Dispose();
                 var delay = GetBackoffDelay(retryCount);
+                DiagnosticJournal.Record("api_retry",DiagnosticJournal.ApiOperation(request.RequestUri),"warning",code:(int)response.StatusCode,count:retryCount+1,elapsedMs:(long)delay.TotalMilliseconds);
                 await LogHelper.Trace(
                     $"API rate limit detected. Retrying in {delay.TotalSeconds:F1}s " +
                     $"(attempt {retryCount + 1}/{ApiSettings.MaxRateLimitRetries}).");

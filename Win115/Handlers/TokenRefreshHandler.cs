@@ -1,3 +1,4 @@
+using Win115.Helpers;
 using LiteDB;
 using RestSharp;
 using System;
@@ -59,9 +60,11 @@ namespace Win115.Handlers
             {
                 response = await base.SendAsync(request, cancellationToken);
             }
-            catch
+            catch(OperationCanceledException){throw;}
+            catch(Exception ex)
             {
-                response = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                DiagnosticJournal.Record("api_error","auth","error",exception:ex);
+                throw;
             }
             // 3. 检查是否返回401未授权
             if (response.StatusCode == HttpStatusCode.Unauthorized)
@@ -134,6 +137,7 @@ namespace Win115.Handlers
 
         public async Task<bool> RefreshTokenAsync(string refreshToken)
         {
+            DiagnosticJournal.Record("auth_refresh_start","auth");
             try
             {
                 var reqRefreshToken = new RestRequest(ApiResource.OpenRefreshToken);
@@ -143,6 +147,7 @@ namespace Win115.Handlers
                 var newToken = await App.LoginClient.PostAsync<ResponseDTO<OpenRefreshTokenDTO>>(reqRefreshToken);
                 if (newToken is null || newToken.Data is null)
                 {
+                    DiagnosticJournal.Record("auth_refresh_result","auth","warning",code:0);
                     return false;
                 }
                 if (newToken.Data.AccessToken.IsBlank() || newToken.Data.RefreshToken.IsBlank())
@@ -150,12 +155,12 @@ namespace Win115.Handlers
                     return false;
                 }
                 await SaveTokensAsync(newToken.Data.AccessToken, newToken.Data.ExpiresIn, newToken.Data.RefreshToken);
+                DiagnosticJournal.Record("auth_refresh_result","auth",code:1);
                 return true;
             }
             catch (Exception ex)
             {
-                Debug.WriteLine(ex);
-                Debug.WriteLine(ex.StackTrace);
+                DiagnosticJournal.Record("auth_refresh_error","auth","error",exception:ex);
                 return false;
             }
             finally
