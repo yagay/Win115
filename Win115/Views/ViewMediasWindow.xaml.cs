@@ -545,7 +545,7 @@ namespace Win115.Views
             if (sv.IsPaneOpen)
             {
                 SetSubtitleDrawerOpen(false);
-                DispatcherQueue.TryEnqueue(()=>{HookPlaylistScroll();UpdatePlaylistStatus();});
+                DispatcherQueue.TryEnqueue(()=>{HookPlaylistScroll();UpdatePlaylistStatus();if(_playlistScroll is not null)_=TryPlaylistBottomAsync(_playlistScroll,false);});
             }
         }
 
@@ -1529,8 +1529,8 @@ namespace Win115.Views
                 for(int attempt=0;attempt<3&&source.CanLoadMore;attempt++)
                 {
                     if(_isClosed||_user?.IsLogin!=true||_user.UserId!=_playlistAccount)break;
-                    if(attempt==0&&explicitRequest&&source.NeedsManualRetry)await source.LoadManualAsync();
-                    else if(source.CanAutoContinue)await source.LoadAutoAsync();
+                    if(attempt==0&&explicitRequest&&source.NeedsManualRetry)await source.LoadManualAsync(1);
+                    else if(source.CanAutoContinue)await source.LoadAutoAsync(1);
                     else break;
                     if(_isClosed||!ReferenceEquals(source,_playlistSource))return false;
                     var known=_playlist.Select(f=>f.Id).ToHashSet();

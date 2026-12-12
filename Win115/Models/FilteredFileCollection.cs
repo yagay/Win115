@@ -24,7 +24,7 @@ public sealed class FilteredFileCollection : ObservableCollection<MyFileItemMode
     private bool _end,_busy,_failed;
     private bool _manualOnly;
     private int _emptyPages;
-    private readonly string _account=App.Resolve<UserInfoModel>().UserId;
+    private string _account="";
     public bool IsComplete=>_end;
     public bool NeedsManualRetry=>_failed||_manualOnly;
     public bool CanAutoContinue=>HasMoreItems&&!_busy;
@@ -46,25 +46,26 @@ public sealed class FilteredFileCollection : ObservableCollection<MyFileItemMode
         var fork=new FilteredFileCollection(DirectoryId,SortDirection,SortField,_filter);
         foreach(var entry in _raw)fork._raw[entry.Key]=entry.Value;
         foreach(var item in this)fork.Add(item);
-        fork._offset=_offset;fork._total=_total;fork._end=_end;
+        fork._offset=_offset;fork._total=_total;fork._end=_end;fork._account=_account;
         return fork;
     }
     public void Cancel(){_lifetime.Cancel();DiagnosticJournal.Record("filter_cancel","filter",count:Count,offset:_offset);Notify();}
     private void Notify(){foreach(var p in new[]{nameof(IsLoading),nameof(HasMoreItems),nameof(CanLoadMore),nameof(Status),nameof(RawCount),nameof(IsComplete),nameof(NeedsManualRetry),nameof(CanAutoContinue)})OnPropertyChanged(new PropertyChangedEventArgs(p));}
     public IAsyncOperation<LoadMoreItemsResult> LoadMoreItemsAsync(uint count)=>LoadAsync().AsAsyncOperation();
-    public Task<LoadMoreItemsResult> LoadManualAsync(){if(_busy)return Task.FromResult(new LoadMoreItemsResult());_failed=false;_manualOnly=false;_emptyPages=0;return LoadAsync();}
-    public Task<LoadMoreItemsResult> LoadAutoAsync()=>CanAutoContinue?LoadAsync():Task.FromResult(new LoadMoreItemsResult());
-    private async Task<LoadMoreItemsResult> LoadAsync()
+    public Task<LoadMoreItemsResult> LoadManualAsync(int maxPages=3){if(_busy)return Task.FromResult(new LoadMoreItemsResult());_failed=false;_manualOnly=false;_emptyPages=0;return LoadAsync(maxPages);}
+    public Task<LoadMoreItemsResult> LoadAutoAsync(int maxPages=3)=>CanAutoContinue?LoadAsync(maxPages):Task.FromResult(new LoadMoreItemsResult());
+    private async Task<LoadMoreItemsResult> LoadAsync(int maxPages=3)
     {
         if(_busy||_end||_failed||_manualOnly||_lifetime.IsCancellationRequested)return new LoadMoreItemsResult{Count=0};
         var user=App.Resolve<UserInfoModel>();
         if(!user.IsLogin||(!string.IsNullOrEmpty(_account)&&user.UserId!=_account))return new LoadMoreItemsResult{Count=0};
+        if(string.IsNullOrEmpty(_account))_account=user.UserId;
         _busy=true;Notify();uint added=0;
         var timer=System.Diagnostics.Stopwatch.StartNew();DiagnosticJournal.Record("filter_page_start","filter",offset:_offset);
         try
         {
             // One bounded demand batch: skip up to three empty projected pages.
-            for(int attempt=0;attempt<3&&!_end&&added==0;attempt++)
+            for(int attempt=0;attempt<Math.Clamp(maxPages,1,3)&&!_end&&added==0;attempt++)
             {
             if(!user.IsLogin||(!string.IsNullOrEmpty(_account)&&user.UserId!=_account))break;
             var page=await _source.ReadPageAsync(_offset,200,_lifetime.Token);

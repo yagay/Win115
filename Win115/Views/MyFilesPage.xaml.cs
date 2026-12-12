@@ -76,13 +76,13 @@ namespace Win115.Views
         {
             InitializeComponent();
             Loaded += MyFilesPage_Loaded;
+            iv.Loaded+=FilesList_Loaded;lv.Loaded+=FilesList_Loaded;
         }
 
         private void MyFilesPage_Loaded(object sender, RoutedEventArgs e)
         {
             HookFilesScrollViewer(iv);
             HookFilesScrollViewer(lv);
-            iv.Loaded+=FilesList_Loaded;lv.Loaded+=FilesList_Loaded;
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
