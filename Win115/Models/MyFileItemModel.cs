@@ -16,7 +16,9 @@ namespace Win115.Models
     public partial class MyFileItemModel : ObservableObject
     {
         private static List<string> imageExtensions = ["png", "jpg", "jpeg", "gif"];
-        private static List<string> mediaExtensions = ["mp4", "avi", "mkv"];
+        private static List<string> mediaExtensions = ["mp4", "avi", "mkv", "mov", "webm", "wmv", "flv", "m4v", "ts", "rmvb", "mpeg", "mpg", "m2ts", "vob", "3gp"];
+        public bool? IsStarred { get; set; }
+        public string[] LabelNames { get; set; } = Array.Empty<string>();
 
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(ThumbImg))]
@@ -217,7 +219,7 @@ namespace Win115.Models
 
         public bool IsImage => imageExtensions.Any(x => x.Equals(FileExtension, StringComparison.CurrentCultureIgnoreCase)) ? true : false;
 
-        public bool IsMedia => mediaExtensions.Any(x => x.Equals(FileExtension, StringComparison.CurrentCultureIgnoreCase)) ? true : false;
+        public bool IsMedia => FileType != "0" && (IsVideo==1 || mediaExtensions.Any(x => x.Equals(FileExtension, StringComparison.OrdinalIgnoreCase)));
 
         public bool IsIcon => !IsImage && !IsMedia ? true : false;
 

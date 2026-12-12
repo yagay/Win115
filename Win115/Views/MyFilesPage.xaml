@@ -438,6 +438,11 @@
                         Text="上传文件夹" />
                 </MenuFlyout>
             </Grid.ContextFlyout>
+            <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="8,4">
+                <ComboBox x:Name="quickType" Width="125" SelectionChanged="QuickType_Changed" SelectedIndex="0"><ComboBoxItem Content="全部"/><ComboBoxItem Content="文档"/><ComboBoxItem Content="图片"/><ComboBoxItem Content="音乐"/><ComboBoxItem Content="视频"/><ComboBoxItem Content="压缩包"/><ComboBoxItem Content="应用"/><ComboBoxItem Content="书籍"/><ComboBoxItem Content="文件夹"/><ComboBoxItem Content="其他"/></ComboBox>
+                <Button Content="高级筛选" Click="AdvancedFilter_Click"/><Button Content="清除筛选" Click="ClearFilter_Click"/>
+                <TextBlock VerticalAlignment="Center" Text="{x:Bind viewModel.FileItems.Status, Mode=OneWay}" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
             <ProgressRing
                 Grid.Row="1"
                 HorizontalAlignment="Center"
@@ -622,6 +627,7 @@
             Grid.Row="3"
             Margin="10,5,10,5"
             Orientation="Horizontal">
+            <Button Content="加载更多 / 重试" Margin="0,0,12,0" Click="LoadFilterPage_Click" IsEnabled="{x:Bind viewModel.FileItems.CanLoadMore, Mode=OneWay}"/>
             <TextBlock VerticalAlignment="Center">
                 <Run Text="共" />
                 <Run FontWeight="Bold" Text="{x:Bind viewModel.FileItems.Count, Mode=OneWay}" />

@@ -31,6 +31,33 @@ namespace Win115.Views
     {
         private MyFilesViewModel? viewModel;
         private UserInfoModel? _user;
+        private bool _updatingFilter;
+        private async void QuickType_Changed(object sender,SelectionChangedEventArgs e){if(_updatingFilter||viewModel is null||quickType.SelectedIndex<0)return;await viewModel.ApplyFiltersAsync(viewModel.Filters with {Type=quickType.SelectedIndex});}
+        private async void ClearFilter_Click(object sender,RoutedEventArgs e){if(viewModel is null)return;_updatingFilter=true;quickType.SelectedIndex=0;_updatingFilter=false;await viewModel.ApplyFiltersAsync(new FileFilterOptions());}
+        private async void LoadFilterPage_Click(object sender,RoutedEventArgs e){if(viewModel is not null)await viewModel.FileItems.LoadManualAsync();}
+        private async void AdvancedFilter_Click(object sender,RoutedEventArgs e)
+        {
+            if(viewModel is null)return;
+            var f=viewModel.Filters;
+            var fields=new StackPanel{Spacing=8};
+            NumberBox Number(string header,double? value){var c=new NumberBox{Header=header,Minimum=0,Value=value??double.NaN};fields.Children.Add(c);return c;}
+            TextBox Text(string header,string value){var c=new TextBox{Header=header,Text=value};fields.Children.Add(c);return c;}
+            CheckBox Check(string label,bool value){var c=new CheckBox{Content=label,IsChecked=value};fields.Children.Add(c);return c;}
+            ComboBox Choice(string header,string[] items,int selected){var c=new ComboBox{Header=header,ItemsSource=items,SelectedIndex=selected,HorizontalAlignment=HorizontalAlignment.Stretch};fields.Children.Add(c);return c;}
+            DatePicker Date(string header,DateTime? value){var c=new DatePicker{Header=header};if(value.HasValue)c.SelectedDate=new DateTimeOffset(value.Value);fields.Children.Add(c);return c;}
+            var min=Number("最小大小 (MiB)",f.MinimumMiB);var max=Number("最大大小 (MiB)",f.MaximumMiB);
+            var include=Text("名称包含",f.Include);var exclude=Text("名称排除",f.Exclude);var suffix=Text("后缀（空格分隔）",f.Suffix);
+            int[] definitions={0,1,2,3,4,5,100};var quality=Choice("视频画质",new[]{"全部","标清","高清","超清","1080P","4K","原画"},Math.Max(0,Array.IndexOf(definitions,f.Quality)));
+            var minTime=Number("最短时长（分钟）",f.MinimumMinutes);var maxTime=Number("最长时长（分钟）",f.MaximumMinutes);
+            var star=Choice("星标",new[]{"全部","已星标","未星标"},f.Star);var label=Text("标签名称",f.Label);
+            var from=Date("上传起始日期",f.CreatedFrom);var to=Date("上传结束日期",f.CreatedTo);var modifiedFrom=Date("修改起始日期",f.ModifiedFrom);var modifiedTo=Date("修改结束日期",f.ModifiedTo);
+            var recursive=Check("包含子目录（官方递归接口）",f.Recursive);var keep=Check("仅大小筛选时保留文件夹",f.KeepFolders);var official=Check("优先使用官方类型、后缀和星标筛选",f.PreferOfficial);
+            var dialog=new ContentDialog{XamlRoot=XamlRoot,Title="高级筛选",PrimaryButtonText="应用",CloseButtonText="取消",Content=new ScrollViewer{MaxHeight=580,Content=fields}};
+            double? Value(NumberBox n)=>double.IsNaN(n.Value)?null:n.Value;
+            dialog.PrimaryButtonClick+=(s,args)=>{if(min.Value>max.Value||minTime.Value>maxTime.Value||(from.SelectedDate.HasValue&&to.SelectedDate.HasValue&&from.SelectedDate>to.SelectedDate)||(modifiedFrom.SelectedDate.HasValue&&modifiedTo.SelectedDate.HasValue&&modifiedFrom.SelectedDate>modifiedTo.SelectedDate)){args.Cancel=true;dialog.Title="筛选范围无效，请检查最小值和最大值";}};
+            if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
+            await viewModel.ApplyFiltersAsync(f with {MinimumMiB=Value(min),MaximumMiB=Value(max),Include=include.Text.Trim(),Exclude=exclude.Text.Trim(),Suffix=suffix.Text.Trim(),Quality=definitions[Math.Max(0,quality.SelectedIndex)],MinimumMinutes=Value(minTime),MaximumMinutes=Value(maxTime),Star=Math.Max(0,star.SelectedIndex),Label=label.Text.Trim(),CreatedFrom=from.SelectedDate?.DateTime,CreatedTo=to.SelectedDate?.DateTime,ModifiedFrom=modifiedFrom.SelectedDate?.DateTime,ModifiedTo=modifiedTo.SelectedDate?.DateTime,Recursive=recursive.IsChecked==true,KeepFolders=keep.IsChecked==true,PreferOfficial=official.IsChecked==true});
+        }
 
         /// <summary>
         /// 已挂过 ViewChanged 的滚动容器，避免重复订阅
@@ -59,6 +86,7 @@ namespace Win115.Views
 
             viewModel = App.Resolve<MyFilesViewModel>();
             _user = App.Resolve<UserInfoModel>();
+            _updatingFilter=true;quickType.SelectedIndex=viewModel.Filters.Type;_updatingFilter=false;
             App.UpdatePathBar();
         }
 

@@ -18,21 +18,25 @@ namespace Win115.Models
         private long _pathId;
         private string _sortDirection;
         private string _sortField;
-        private readonly List<MyFileItemModel> items = new();
+        private readonly FileFilterOptions _filter;
+        public sealed record RawPage(List<MyFileItemModel> Items,long? Total,long? Offset);
 
-        public MyFileIncrementalSource(long pathId, string sortDirection, string sortField)
+        public MyFileIncrementalSource(long pathId, string sortDirection, string sortField,FileFilterOptions? filter=null)
         {
             _pathId = pathId;
             _sortDirection = sortDirection;
             _sortField = sortField;
+            _filter=filter??new FileFilterOptions();
         }
 
-        public async Task<IEnumerable<MyFileItemModel>> GetPagedItemsAsync(int pageIndex, int pageSize, CancellationToken cancellationToken = default)
+        public async Task<IEnumerable<MyFileItemModel>> GetPagedItemsAsync(int pageIndex,int pageSize,CancellationToken cancellationToken=default) => (await ReadPageAsync((long)pageIndex*pageSize,pageSize,cancellationToken)).Items;
+
+        public async Task<RawPage> ReadPageAsync(long offset,int pageSize,CancellationToken cancellationToken)
         {
             var user = App.Resolve<UserInfoModel>();
             if (user.IsLogin != true)
             {
-                return Enumerable.Empty<MyFileItemModel>();
+                throw new InvalidOperationException("文件列表读取失败");
             }
             var req = new RestRequest(ApiResource.OpenUfileFiles);
             if (_pathId != -1)
@@ -40,17 +44,22 @@ namespace Win115.Models
                 req.AddQueryParameter("cid", _pathId);
             }
             req.AddQueryParameter("limit", pageSize);
-            req.AddQueryParameter("offset", pageIndex * pageSize);
+            req.AddQueryParameter("offset", offset);
             req.AddQueryParameter("asc", _sortDirection);
             req.AddQueryParameter("o", _sortField);
             req.AddQueryParameter("custom_order", "1");
-            req.AddQueryParameter("cur", 1);
-            req.AddQueryParameter("show_dir", 1);
+            req.AddQueryParameter("cur", _filter.Recursive?0:1);
+            req.AddQueryParameter("show_dir", _filter.ShowFolders?1:0);
+            if(_filter.NativeType>0)req.AddQueryParameter("type",_filter.NativeType);
+            if(_filter.NativeSuffix.Length>0)req.AddQueryParameter("suffix",_filter.NativeSuffix);
+            if(_filter.NativeFolders)req.AddQueryParameter("nf",1);
+            if(_filter.NativeStar)req.AddQueryParameter("star",1);
 
-            var res = await App.ProApiClient.GetAsync(req);
+            var res = await App.ProApiClient.GetAsync(req,cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!res.IsSuccessful || res.Content.IsBlank())
             {
-                return Enumerable.Empty<MyFileItemModel>();
+                throw new InvalidOperationException("文件列表读取失败");
             }
             var dto = JsonSerializer.Deserialize<OpenUfileFilesDTO>(res.Content);
             if (dto is null)
@@ -59,7 +68,7 @@ namespace Win115.Models
                 {
                     await App.ShowMessageBar("序列化失败！", "错误", InfoBarSeverity.Error);
                 });
-                return Enumerable.Empty<MyFileItemModel>();
+                throw new InvalidOperationException("文件列表读取失败");
             }
             if (dto.State != true)
             {
@@ -67,13 +76,14 @@ namespace Win115.Models
                 {
                     await App.ShowMessageBar(dto.Message ?? "未知错误", "错误", InfoBarSeverity.Error, autoClose: TimeSpan.FromSeconds(5));
                 });
-                return Enumerable.Empty<MyFileItemModel>();
+                throw new InvalidOperationException("文件列表读取失败");
             }
             if (dto.Data is null)
             {
-                return Enumerable.Empty<MyFileItemModel>();
+                throw new InvalidOperationException("文件列表读取失败");
             }
-            return dto.Data.Select(f => new MyFileItemModel
+            if(_filter.Recursive&&dto.Cur.HasValue&&dto.Cur!=0)throw new InvalidOperationException("服务器未接受子目录范围");
+            return new RawPage(dto.Data.Select(f => new MyFileItemModel
             {
                 ParentId = f.PId,
                 Id = f.FId,
@@ -97,7 +107,9 @@ namespace Win115.Models
                 VideoUrl = f.VImg,
                 ThumbUrl = f.Thumb,
                 OriginalUrl = f.UO,
-            });
+                IsStarred = f.IsM=="1",
+                LabelNames = f.FL?.Select(l=>l.Name??"").ToArray()??Array.Empty<string>()
+            }).ToList(),dto.Count,dto.Offset);
         }
     }
 }

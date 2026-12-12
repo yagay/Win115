@@ -103,7 +103,17 @@ namespace Win115.ViewModels
         public partial string SortField { get; set; } = "file_name";
 
         [ObservableProperty]
-        public partial IncrementalLoadingCollection<MyFileIncrementalSource, MyFileItemModel> FileItems { get; set; }
+        public partial FilteredFileCollection FileItems { get; set; }
+
+        [ObservableProperty]
+        public partial FileFilterOptions Filters { get; set; } = new();
+        public async Task ApplyFiltersAsync(FileFilterOptions filter)
+        {
+            if(!User.IsLogin)return;
+            Filters=filter;SelectedFileItems.Clear();HasSelectedItems=false;IsCheckAll=false;
+            if(FileItems.SameSource(PathItems.Last().Id,SortDirection,SortField,filter)){FileItems.ApplyLocal(filter);return;}
+            await RefreshFiles();
+        }
 
         [ObservableProperty]
         public partial IncrementalLoadingCollection<MyFileImageIncrementalSource, MyFileItemModel> ImageFileItems { get; set; }
@@ -125,7 +135,7 @@ namespace Win115.ViewModels
             User = user;
             System = system;
             _downloadListViewModel = downloadListViewModel;
-            FileItems = new IncrementalLoadingCollection<MyFileIncrementalSource, MyFileItemModel>(new MyFileIncrementalSource(-1, SortDirection, SortField), 100);
+            FileItems = new FilteredFileCollection(-1,SortDirection,SortField,Filters);
             ImageFileItems = new IncrementalLoadingCollection<MyFileImageIncrementalSource, MyFileItemModel>(new MyFileImageIncrementalSource(-1, SortDirection, SortField), 100);
             MediaFileItems = new IncrementalLoadingCollection<MyFileMediaIncrementalSource, MyFileItemModel>(new MyFileMediaIncrementalSource(-1, SortDirection, SortField), 100);
             SelectedFileItems = new();
@@ -150,7 +160,9 @@ namespace Win115.ViewModels
                 new SelectOptionItem(-1, "根目录")
             };
             SelectedFileItems.Clear();
-            FileItems.Clear();
+            FileItems.Cancel();
+            Filters=new();
+            FileItems=new FilteredFileCollection(-1,SortDirection,SortField,Filters);
             ImageFileItems.Clear();
             MediaFileItems.Clear();
             HasSelectedItems = false;
@@ -357,7 +369,8 @@ namespace Win115.ViewModels
                 IsBusy = true;
                 await App.UpdatePathBar();
                 var id = PathItems.Last().Id;
-                FileItems = new IncrementalLoadingCollection<MyFileIncrementalSource, MyFileItemModel>(new MyFileIncrementalSource(id, SortDirection, SortField), 100);
+                FileItems.Cancel();
+                FileItems = new FilteredFileCollection(id,SortDirection,SortField,Filters);
                 ImageFileItems = new IncrementalLoadingCollection<MyFileImageIncrementalSource, MyFileItemModel>(new MyFileImageIncrementalSource(id, SortDirection, SortField), 100);
                 MediaFileItems = new IncrementalLoadingCollection<MyFileMediaIncrementalSource, MyFileItemModel>(new MyFileMediaIncrementalSource(id, SortDirection, SortField), 100);
             }
@@ -984,6 +997,7 @@ namespace Win115.ViewModels
         [RelayCommand]
         public async Task CopyTo()
         {
+            if(Filters.Recursive){await App.ShowMessageBar("请先进入文件所在目录再执行此操作。","递归筛选",InfoBarSeverity.Warning);return;}
             if (!User.IsLogin)
             {
                 return;
@@ -1058,6 +1072,7 @@ namespace Win115.ViewModels
         [RelayCommand]
         public async Task MoveTo()
         {
+            if(Filters.Recursive){await App.ShowMessageBar("请先进入文件所在目录再执行此操作。","递归筛选",InfoBarSeverity.Warning);return;}
             if (!User.IsLogin)
             {
                 return;
@@ -1237,6 +1252,7 @@ namespace Win115.ViewModels
         [RelayCommand]
         public async Task DeleteSelected()
         {
+            if(Filters.Recursive){await App.ShowMessageBar("请先进入文件所在目录再执行此操作。","递归筛选",InfoBarSeverity.Warning);return;}
             if (!User.IsLogin)
             {
                 return;
@@ -1335,11 +1351,12 @@ namespace Win115.ViewModels
                 {
                     PathItems.Add(new SelectOptionItem(p.FileId!.Value, p.FileName!));
                 }
+                Filters=new FileFilterOptions();
                 await RefreshFiles();
                 if (!FileItems.Any(x => x.Id == $"{fileId}"))
                 {
                     await FileItems.LoadMoreItemsAsync(100);
-                    for (; FileItems.HasMoreItems; await FileItems.LoadMoreItemsAsync(100))
+                    for (int page=0; FileItems.HasMoreItems && page<100; page++,await FileItems.LoadMoreItemsAsync(100))
                     {
                         if (FileItems.Any(x => x.Id == $"{fileId}"))
                         {
@@ -1396,13 +1413,14 @@ namespace Win115.ViewModels
                     PathItems.Add(new SelectOptionItem(item.Id!, item.Name ?? info.FileName ?? "文件夹"));
                 }
 
+                Filters=new FileFilterOptions();
                 await RefreshFiles();
                 if (item.FileType == "0")
                 {
                     return;
                 }
 
-                while (!FileItems.Any(file => file.Id == item.Id) && FileItems.HasMoreItems)
+                for(int page=0;page<100&&!FileItems.Any(file=>file.Id==item.Id)&&FileItems.HasMoreItems;page++)
                 {
                     await FileItems.LoadMoreItemsAsync(100);
                 }
