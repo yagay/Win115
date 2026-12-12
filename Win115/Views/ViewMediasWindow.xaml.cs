@@ -51,6 +51,11 @@ namespace Win115.Views
         private bool _resumeAfterOpen=true;
         private TimeSpan? _loopA,_loopB;
         private List<OpenVideoPlayDTO.VideoUrlItemDTO> _qualities=new();
+        private OriginalVideoStream? _originalStream;
+        private bool _preferOriginal,_playingOriginal;
+        private OpenVideoPlayDTO.VideoUrlItemDTO? _activeQuality;
+        private static bool IsOriginal(OpenVideoPlayDTO.VideoUrlItemDTO q)=>(q.DefinitionN??q.Definition)==100;
+        private static OpenVideoPlayDTO.VideoUrlItemDTO OriginalOption()=>new(){Definition=100,DefinitionN=100,Title="原画（原文件）"};
         private List<MyFileItemModel> _playlist=new();
         private readonly ObservableCollection<MyFileItemModel> _visiblePlaylist=new();
         private FilteredFileCollection? _playlistSource;
@@ -65,7 +70,6 @@ namespace Win115.Views
         private double _gestureVolume;
         private uint _gesturePointer;
         private bool _qualityChanging;
-        private int _transcodeAttempts;
         private int _selectionVersion;
         private double _gestureBrightness;
         private CancellationTokenSource? _loadCts;
@@ -229,7 +233,7 @@ namespace Win115.Views
             DiagnosticJournal.Record("player_select","player",code:string.IsNullOrWhiteSpace(item.PickCode)?0:1);
             try {
             FinishGesture();_loopA=null;_loopB=null;_qualities.Clear();qualityMenu.Items.Clear();qualityButton.Content="画质";
-            _resumeAfterOpen=true;_transcodeAttempts=0;
+            _resumeAfterOpen=true;_playingOriginal=false;_activeQuality=null;
             // 切换视频前先记录上一个视频的播放进度
             ReportPlaybackProgress();
             StopProgressReportTimer();
@@ -270,106 +274,63 @@ namespace Win115.Views
             _ = LoadSubtitleTracksAsync(item.PickCode!, subtitleVersion, token);
 
             string? videoUrl = null;
+            _qualities.Add(OriginalOption());
+            PopulateQualityMenu(null);
 
             // 播放进度与播放地址并行请求，避免读取进度拖慢起播
             Task<long> progressTask=PlaybackProgressStore.ResumeAsync(_progressAccount,item.PickCode!,item.PlayLong??0,token);
 
             // 获取播放地址
             RestResponse? resPlay = null;
-            bool code409ErrorShow = false;
             var reqPlay = new RestRequest(ApiResource.OpenVideoPlay);
             reqPlay.AddQueryParameter("pick_code", item.PickCode);
-        lab:
             DiagnosticJournal.Record("player_request","video");
             resPlay = await App.ProApiClient.GetAsync(reqPlay,token);
             if (IsPlaybackSessionInvalid(token))
             {
                 return;
             }
-            if (!resPlay.IsSuccessful || resPlay.Content.IsBlank())
+            ProResponseDTO<OpenVideoPlayDTO>? dtoPlay=null;
+            if(resPlay.IsSuccessful&&!resPlay.Content.IsBlank())
             {
-                DiagnosticJournal.Record("player_load_error","video","error",code:(int)resPlay.StatusCode);
-                await ShowMessageBar($"播放地址请求失败（HTTP {(int)resPlay.StatusCode}）","播放",InfoBarSeverity.Error);
-                return;
+                try{dtoPlay=JsonSerializer.Deserialize<ProResponseDTO<OpenVideoPlayDTO>>(resPlay.Content);}
+                catch(Exception ex){DiagnosticJournal.Record("player_load_error","video","warning",exception:ex);}
             }
-            ProResponseDTO<OpenVideoPlayDTO>? dtoPlay = null;
-            try
-            {
-                dtoPlay = JsonSerializer.Deserialize<ProResponseDTO<OpenVideoPlayDTO>>(resPlay.Content);
-            }
-            catch (Exception ex)
-            {
-                await LogHelper.Error(ex); 
-                await LogHelper.Trace("video_play_response_decode_error");
-            }
-            if (dtoPlay is null)
-            {
-                App.DispatcherQueue?.TryEnqueue(async () =>
-                {
-                    await ShowMessageBar("序列化失败！", "错误", InfoBarSeverity.Error);
-                });
-                return;
-            }
-            if (dtoPlay.State != true)
-            {
-                DiagnosticJournal.Record("player_load_error","video","warning",code:dtoPlay.Code);
-                if(dtoPlay.Code!=409){await ShowMessageBar($"播放接口返回错误（{dtoPlay.Code}）","播放",InfoBarSeverity.Error);return;}
-                if (!code409ErrorShow)
-                {
-                    App.DispatcherQueue?.TryEnqueue(async () =>
-                    {
-                        await ShowMessageBar("服务端正在转码，请稍等，视频会自动刷新！", "错误", InfoBarSeverity.Error, autoClose: TimeSpan.FromSeconds(5));
-                    });
-                }
-                if (dtoPlay.Code == 409)
-                {
-                    try
-                    {
-                        await Task.Delay(TimeSpan.FromSeconds(1), token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return;
-                    }
-                    if (IsPlaybackSessionInvalid(token))
-                    {
-                        return;
-                    }
-                    DiagnosticJournal.Record("player_transcode","video","warning",code:409,count:_transcodeAttempts+1);
-                    if(++_transcodeAttempts<20){code409ErrorShow=true;goto lab;}
-                    await ShowMessageBar("转码尚未完成，请稍后重试。","播放",InfoBarSeverity.Warning);
-                }
-                return;
-            }
-            if (dtoPlay.Data is null || dtoPlay.Data.VideoUrl is null || dtoPlay.Data.VideoUrl.Count == 0)
-            {
-                App.DispatcherQueue?.TryEnqueue(async () =>
-                {
-                    await ShowMessageBar("序列化数据中VideoUrl找不到", "错误", InfoBarSeverity.Error, autoClose: TimeSpan.FromSeconds(5));
-                });
-                _viewModel.IsMediaLoading = false;
-                return;
-            }
-            _qualities=dtoPlay.Data.VideoUrl.Where(v=>!string.IsNullOrWhiteSpace(v.Url)).OrderByDescending(v=>v.DefinitionN??v.Definition??0).ToList();
-            DiagnosticJournal.Record("player_sources","video",count:_qualities.Count);
-            if(_qualities.Count==0){await ShowMessageBar("服务器未返回有效播放地址。","播放",InfoBarSeverity.Warning);return;}
-            var video=_qualities[0];
+            else DiagnosticJournal.Record("player_load_error","video","warning",code:(int)resPlay.StatusCode);
+            if(dtoPlay?.State!=true)DiagnosticJournal.Record("player_load_error","video","warning",code:dtoPlay?.Code);
+            _qualities=new(){OriginalOption()};
+            if(dtoPlay?.State==true&&dtoPlay.Data?.VideoUrl is not null)
+                _qualities.AddRange(dtoPlay.Data.VideoUrl.Where(v=>!IsOriginal(v)&&!string.IsNullOrWhiteSpace(v.Url)).OrderByDescending(v=>v.DefinitionN??v.Definition??0));
+            DiagnosticJournal.Record("player_sources","video",count:_qualities.Count-1);
+            var video=_preferOriginal||_qualities.Count==1?_qualities[0]:_qualities[1];
             PopulateQualityMenu(video);
             DiagnosticJournal.Record("player_quality","player",code:video.DefinitionN??video.Definition);
-            videoUrl = video.Url;
-            if (videoUrl.IsBlank())
+            OriginalVideoStream? original=null;
+            if(IsOriginal(video))
             {
-                App.DispatcherQueue?.TryEnqueue(async () =>
+                try{original=await OriginalVideoStream.OpenAsync(item.PickCode!,_progressAccount,GetVideoExtension(item),token);}
+                catch(OperationCanceledException){return;}
+                catch(Exception ex)
                 {
-                    await ShowMessageBar("VideoUrl为空", "错误", InfoBarSeverity.Error, autoClose: TimeSpan.FromSeconds(5));
-                });
-                _viewModel.IsMediaLoading = false;
-                return;
+                    DiagnosticJournal.Record("player_original_error","video","warning",exception:ex);
+                    if(_qualities.Count>1)
+                    {
+                        video=_qualities[1];PopulateQualityMenu(video);
+                        await ShowMessageBar("原画地址获取失败，已切换至可用转码画质。","播放",InfoBarSeverity.Warning);
+                    }
+                    else
+                    {
+                        await ShowMessageBar("原画地址获取失败，且暂无转码画质，请稍后重试。","播放",InfoBarSeverity.Error);
+                        return;
+                    }
+                }
             }
-            if (IsPlaybackSessionInvalid(token))
-            {
-                return;
-            }
+            if(IsPlaybackSessionInvalid(token)){original?.Dispose();return;}
+            _originalStream=original;
+            _playingOriginal=original is not null;
+            _activeQuality=video;
+            videoUrl=original?.LocalUri.AbsoluteUri??video.Url;
+            if(string.IsNullOrWhiteSpace(videoUrl))return;
 
             // 读取上次播放位置；读取失败时按 0 处理，不影响正常起播
             long playTimeSeconds=item.WatchProgress?.Completed==true?0:item.WatchProgress?.Seconds??0;
@@ -385,7 +346,7 @@ namespace Win115.Views
             ResetProgressUi();
 
             long playLongSeconds = 0;
-            if (double.TryParse(dtoPlay.Data.PlayLong, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedPlayLong) && parsedPlayLong > 0)
+            if (double.TryParse(dtoPlay?.Data?.PlayLong, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedPlayLong) && parsedPlayLong > 0)
             {
                 playLongSeconds = (long)parsedPlayLong;
                 ApplyDuration(TimeSpan.FromSeconds(parsedPlayLong));
@@ -530,6 +491,7 @@ namespace Win115.Views
             catch
             {
             }
+            _originalStream?.Dispose();_originalStream=null;_playingOriginal=false;
             _subtitleDocument = null;
             HideSubtitleText();
             ResetProgressUi();
@@ -1455,22 +1417,56 @@ namespace Win115.Views
         private void SetSpeed(double value){_speed=Math.Clamp(value,0.25,5);DiagnosticJournal.Record("player_speed","player",code:(long)(_speed*100));if(sc.MediaPlayer is not null)sc.MediaPlayer.PlaybackSession.PlaybackRate=_speed;speedButton.Content=$"{_speed:0.##}×";}
         private void Speed_Click(object sender,RoutedEventArgs e){if(sender is MenuFlyoutItem item&&double.TryParse(item.Tag?.ToString(),NumberStyles.Float,CultureInfo.InvariantCulture,out var value))SetSpeed(value);}
         private async void CustomSpeed_Click(object sender,RoutedEventArgs e){var number=new NumberBox{Minimum=0.25,Maximum=5,Value=_speed,SmallChange=0.25};var d=new ContentDialog{XamlRoot=rootGrid.XamlRoot,Title="自定义倍速",Content=number,PrimaryButtonText="应用",CloseButtonText="取消"};if(await d.ShowAsync()==ContentDialogResult.Primary&&!double.IsNaN(number.Value))SetSpeed(number.Value);}
-        private void PopulateQualityMenu(OpenVideoPlayDTO.VideoUrlItemDTO selected)
+        private static string GetVideoExtension(MyFileItemModel item)
         {
-            qualityMenu.Items.Clear();qualityButton.Content=QualityName(selected);
+            var ext=System.IO.Path.GetExtension(item.Name??"");
+            return string.IsNullOrWhiteSpace(ext)?item.FileExtension??"":ext;
+        }
+        private void PopulateQualityMenu(OpenVideoPlayDTO.VideoUrlItemDTO? selected)
+        {
+            qualityMenu.Items.Clear();qualityButton.Content=selected is null?"画质":QualityName(selected);
             foreach(var q in _qualities){var item=new MenuFlyoutItem{Text=QualityName(q),Tag=q};item.Click+=Quality_Click;qualityMenu.Items.Add(item);}
         }
-        private static string QualityName(OpenVideoPlayDTO.VideoUrlItemDTO q)=>q.Title??((q.DefinitionN??q.Definition) switch{100=>"原画",5=>"4K",4=>"1080P",3=>"超清",2=>"高清",1=>"标清",_=>"自动"});
+        private static string QualityName(OpenVideoPlayDTO.VideoUrlItemDTO q)=>IsOriginal(q)?"原画（原文件）":q.Title??((q.DefinitionN??q.Definition) switch{5=>"4K",4=>"1080P",3=>"超清",2=>"高清",1=>"标清",_=>"自动"});
         private async void Quality_Click(object sender,RoutedEventArgs e)
         {
-            if(_qualityChanging||_isClosed||_viewModel.IsMediaLoading||sender is not MenuFlyoutItem{Tag:OpenVideoPlayDTO.VideoUrlItemDTO q}||string.IsNullOrWhiteSpace(q.Url)||sc.MediaPlayer is null)return;
+            if(_qualityChanging||_isClosed||_viewModel.IsMediaLoading||sender is not MenuFlyoutItem{Tag:OpenVideoPlayDTO.VideoUrlItemDTO q})return;
+            var item=_viewModel.SelectedMediaItem;
+            if(item is null||string.IsNullOrWhiteSpace(item.PickCode))return;
+            if(!IsOriginal(q)&&string.IsNullOrWhiteSpace(q.Url))return;
+            if(ReferenceEquals(q,_activeQuality)&&_progressTrackingEnabled)return;
             _qualityChanging=true;
-            try{
-                var old=sc.MediaPlayer;var position=old.PlaybackSession.Position;_resumeAfterOpen=old.PlaybackSession.PlaybackState==MediaPlaybackState.Playing;
-                ReportPlaybackProgress();ResetProgressUi();DetachPlaybackEvents();old.Pause();old.Source=null;sc.SetMediaPlayer(null);old.Dispose();
+            var version=_selectionVersion;
+            var token=_loadCts?.Token??CancellationToken.None;
+            OriginalVideoStream? nextOriginal=null;
+            try
+            {
+                if(IsOriginal(q))
+                {
+                    nextOriginal=await OriginalVideoStream.OpenAsync(item.PickCode,_progressAccount,GetVideoExtension(item),token);
+                }
+                if(_isClosed||version!=_selectionVersion||token.IsCancellationRequested)return;
+                var old=sc.MediaPlayer;
+                var position=old is not null&&_progressTrackingEnabled?old.PlaybackSession.Position:TimeSpan.FromSeconds(item.WatchProgress?.Completed==true?0:item.WatchProgress?.Seconds??0);
+                _resumeAfterOpen=old is null||!_progressTrackingEnabled||old.PlaybackSession.PlaybackState==MediaPlaybackState.Playing;
+                var url=nextOriginal?.LocalUri.AbsoluteUri??q.Url!;
+                var source=MediaSource.CreateFromUri(new Uri(url));
+                ReportPlaybackProgress();ResetProgressUi();DetachPlaybackEvents();
+                if(old is not null){old.Pause();old.Source=null;sc.SetMediaPlayer(null);old.Dispose();}
+                _originalStream?.Dispose();_originalStream=nextOriginal;nextOriginal=null;
+                _playingOriginal=IsOriginal(q);_preferOriginal=_playingOriginal;_activeQuality=q;
+                _currentPickCode=item.PickCode;
                 DiagnosticJournal.Record("player_quality","player",code:q.DefinitionN??q.Definition);
-                EnsurePlaybackEvents();var player=sc.MediaPlayer!;sc.AutoPlay=false;player.AutoPlay=false;_pendingSeekSeconds=(long)position.TotalSeconds;sc.Source=MediaSource.CreateFromUri(new Uri(q.Url));qualityButton.Content=QualityName(q);
-            }catch{await ShowMessageBar("画质切换失败，请重试。","播放",InfoBarSeverity.Warning);}finally{_qualityChanging=false;}
+                EnsurePlaybackEvents();var player=sc.MediaPlayer!;sc.AutoPlay=_resumeAfterOpen;player.AutoPlay=_resumeAfterOpen;
+                _pendingSeekSeconds=(long)position.TotalSeconds;sc.Source=source;qualityButton.Content=QualityName(q);
+            }
+            catch(OperationCanceledException){}
+            catch(Exception ex)
+            {
+                DiagnosticJournal.Record("player_original_error","video","warning",exception:ex);
+                if(!_isClosed&&version==_selectionVersion)await ShowMessageBar(IsOriginal(q)?"原画无法打开，请检查115权限或尝试转码画质。":"画质切换失败，请重试。","播放",InfoBarSeverity.Warning);
+            }
+            finally{nextOriginal?.Dispose();_qualityChanging=false;}
         }
         internal void SetPlaylist(FilteredFileCollection source,MyFileItemModel current)
         {
@@ -2023,7 +2019,12 @@ namespace Win115.Views
                 StopProgressReportTimer();
                 _currentPickCode = null;
                 sliderProgress.IsEnabled = false;
-                await ShowMessageBar(string.IsNullOrWhiteSpace(args.ErrorMessage) ? "视频播放失败" : args.ErrorMessage, "错误", InfoBarSeverity.Error, autoClose: TimeSpan.FromSeconds(5));
+                if(_playingOriginal)
+                {
+                    DiagnosticJournal.Record("player_original_error","video","warning",code:(int)args.Error);
+                    await ShowMessageBar("原画播放失败：可能是原文件编码、封装或网络不受支持，可手动切换1080P等转码画质。","播放",InfoBarSeverity.Error,autoClose:TimeSpan.FromSeconds(8));
+                }
+                else await ShowMessageBar(string.IsNullOrWhiteSpace(args.ErrorMessage) ? "视频播放失败" : args.ErrorMessage, "错误", InfoBarSeverity.Error, autoClose: TimeSpan.FromSeconds(5));
             });
         }
 
