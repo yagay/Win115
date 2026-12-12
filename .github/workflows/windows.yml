@@ -1,0 +1,27 @@
+name: Windows x64 build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: win115-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: microsoft/setup-msbuild@v2
+      - name: Restore and build Windows x64
+        run: msbuild Win115/Win115.csproj /restore /p:Configuration=Debug /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:WindowsPackageType=None /p:AppxPackageSigningEnabled=false /m
+      - name: Upload x64 build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Win115-x64-debug
+          path: Win115/bin/x64/Debug/
+          if-no-files-found: warn

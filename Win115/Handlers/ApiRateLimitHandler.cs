@@ -38,7 +38,7 @@ namespace Win115.Handlers
                 response.Dispose();
                 var delay = GetBackoffDelay(retryCount);
                 await LogHelper.Trace(
-                    $"API rate limit detected. Retrying {request.RequestUri} in {delay.TotalSeconds:F1}s " +
+                    $"API rate limit detected. Retrying in {delay.TotalSeconds:F1}s " +
                     $"(attempt {retryCount + 1}/{ApiSettings.MaxRateLimitRetries}).");
                 await Task.Delay(delay, cancellationToken);
             }

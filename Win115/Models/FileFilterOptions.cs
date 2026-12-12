@@ -34,7 +34,7 @@ public sealed record FileFilterOptions
     public string NativeSuffix => PreferOfficial&&Type!=8&&Extensions.Length==1?Extensions[0]:"";
     public bool NativeFolders => PreferOfficial&&Type==8;
     public bool NativeStar => PreferOfficial&&Star==1;
-    public bool ShowFolders => Type==8||(!Recursive&&Type==0&&NativeSuffix.Length==0&&Star==0);
+    public bool ShowFolders => Type==8||(!Recursive&&NativeType==0&&NativeSuffix.Length==0&&!NativeStar);
     public string SourceKey => $"{Recursive}|{NativeType}|{NativeSuffix}|{NativeFolders}|{NativeStar}|{ShowFolders}";
     public static int Kind(MyFileItemModel f)
     {

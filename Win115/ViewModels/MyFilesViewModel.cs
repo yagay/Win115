@@ -1451,6 +1451,7 @@ namespace Win115.ViewModels
             {
                 if (folder is MyFileItemModel { FileType: "0", Id: not null, Name: not null } item)
                 {
+                    if(Filters.Recursive){await OpenSearchResultAsync(item);return;}
                     PathItems.Add(new SelectOptionItem(item.Id, item.Name));
                     await RefreshFiles();
                 }

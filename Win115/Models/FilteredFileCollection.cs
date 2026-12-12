@@ -5,6 +5,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Win115.Helpers;
 using System.Threading.Tasks;
 using Windows.Foundation;
 
@@ -33,7 +35,7 @@ public sealed class FilteredFileCollection : ObservableCollection<MyFileItemMode
     public int RawCount=>_raw.Count;
     public string Status=>_busy?$"正在读取一页 · 已读取 {_raw.Count}":_failed?$"读取失败 · 保留 {_raw.Count} 项，可手动重试":$"匹配 {Count} / 已读取 {_raw.Count}"+(_end?" · 已完成":$" · 尚有未加载数据{(_total.HasValue?$"（服务器 {_total} 项）":"")}");
     public bool SameSource(long cid,string asc,string order,FileFilterOptions f)=>cid==DirectoryId&&asc==SortDirection&&order==SortField&&f.SourceKey==_filter.SourceKey&&!_lifetime.IsCancellationRequested;
-    public void ApplyLocal(FileFilterOptions f){_filter=f;Clear();foreach(var item in _raw.Values)if(f.Matches(item))Add(item);_manualOnly=true;Notify();}
+    public void ApplyLocal(FileFilterOptions f){_manualOnly=true;_filter=f;Clear();foreach(var item in _raw.Values)if(f.Matches(item))Add(item);Notify();}
     public void Cancel(){_lifetime.Cancel();Notify();}
     private void Notify(){foreach(var p in new[]{nameof(IsLoading),nameof(HasMoreItems),nameof(CanLoadMore),nameof(Status),nameof(RawCount)})OnPropertyChanged(new PropertyChangedEventArgs(p));}
     public IAsyncOperation<LoadMoreItemsResult> LoadMoreItemsAsync(uint count)=>LoadAsync().AsAsyncOperation();
@@ -51,13 +53,14 @@ public sealed class FilteredFileCollection : ObservableCollection<MyFileItemMode
             if(page.Items.Count>0&&incoming.Length==0)throw new InvalidOperationException("重复分页");
             if(page.Items.Count==0&&page.Total.HasValue&&_offset<page.Total)throw new InvalidOperationException("分页提前结束");
             _offset+=page.Items.Count;_total=page.Total;
+            _=LogHelper.Trace($"filter_page offset={_offset} count={page.Items.Count}");
             foreach(var item in incoming){_raw[item.Id!]=item;if(_filter.Matches(item)){Add(item);added++;}}
             _end=page.Total.HasValue?_offset>=page.Total.Value:page.Items.Count<200;
             // If no rows match, leave the explicit Load More action available instead of an automatic full-drive loop.
             _manualOnly=added==0&&!_end;
         }
         catch(OperationCanceledException){}
-        catch(Exception){_failed=true;}
+        catch(Exception){_failed=true;_=LogHelper.Trace($"filter_page_error offset={_offset}");}
         finally{_busy=false;Notify();}
         return new LoadMoreItemsResult{Count=added};
     }

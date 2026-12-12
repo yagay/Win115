@@ -60,6 +60,8 @@ namespace Win115.Views
         private uint _gesturePointer;
         private bool _qualityChanging;
         private int _transcodeAttempts;
+        private int _selectionVersion;
+        private double _gestureBrightness;
         private CancellationTokenSource? _loadCts;
         private double _volume = VideoSettings.DefaultVolumePercent / 100.0;
         private bool _suppressVolumeChange;
@@ -204,6 +206,7 @@ namespace Win115.Views
             if(_suppressPlaylistSelection||_isClosed)return;
             _holdTimer.Stop();_holding=false;_pointerDown=false;_loopA=null;_loopB=null;_qualities.Clear();qualityMenu.Items.Clear();qualityButton.Content="画质";
             _resumeAfterOpen=true;_transcodeAttempts=0;
+            var selectionVersion=++_selectionVersion;
             try {
             // 切换视频前先记录上一个视频的播放进度
             ReportPlaybackProgress();
@@ -268,7 +271,7 @@ namespace Win115.Views
             catch (Exception ex)
             {
                 await LogHelper.Error(ex); 
-                await LogHelper.Error(resPlay.Content);
+                await LogHelper.Trace("video_play_response_decode_error");
             }
             if (dtoPlay is null)
             {
@@ -369,12 +372,13 @@ namespace Win115.Views
             }
             if(IsPlaybackSessionInvalid(token))return;
             EnsurePlaybackEvents();
+            sc.AutoPlay=true;
             sc.Source = MediaSource.CreateFromUri(new Uri(videoUrl));
             ApplyVolume();
             _viewModel.IsMediaLoading = false;
             _viewModel.UpdateUI(true);
-            }catch(OperationCanceledException){}catch(Exception){if(!_isClosed)await ShowMessageBar("视频加载失败，请重试。","播放",InfoBarSeverity.Error);}
-            finally{if(!_isClosed&&ReferenceEquals(lv.SelectedItem,_viewModel.SelectedMediaItem))_viewModel.IsMediaLoading=false;}
+            }catch(OperationCanceledException){}catch(Exception){if(!_isClosed&&selectionVersion==_selectionVersion)await ShowMessageBar("视频加载失败，请重试。","播放",InfoBarSeverity.Error);}
+            finally{if(!_isClosed&&selectionVersion==_selectionVersion)_viewModel.IsMediaLoading=false;}
         }
 
         internal void SetSelectedItem(MyFileItemModel? selectedItem)
@@ -1361,7 +1365,7 @@ namespace Win115.Views
             if(point.Properties.IsMiddleButtonPressed){ToggleFullScreen();e.Handled=true;return;}
             if(!point.Properties.IsLeftButtonPressed&&!point.IsInContact)return;
             _gesturePointer=e.Pointer.PointerId;_pointerDown=true;_dragged=false;_holding=false;_gestureStart=point.Position;
-            _gesturePosition=sc.MediaPlayer.PlaybackSession.Position;_gestureVolume=_volume;_holdTimer.Start();
+            _gesturePosition=sc.MediaPlayer.PlaybackSession.Position;_gestureVolume=_volume;_gestureBrightness=_brightness;_gestureTarget=null;_holdTimer.Start();
             videoHitArea.CapturePointer(e.Pointer);
         }
         private void GestureMoved(object sender,PointerRoutedEventArgs e)
@@ -1377,7 +1381,7 @@ namespace Win115.Views
                 gestureHint.Text=FormatPlaybackTime(TimeSpan.FromSeconds(seconds),_duration);_gestureTarget=TimeSpan.FromSeconds(seconds);
             }
             else if(_gestureStart.X>videoHitArea.ActualWidth/2){SetGestureVolume(_gestureVolume-dy/Math.Max(1,videoHitArea.ActualHeight));gestureHint.Text=$"音量 {_volume*100:0}%";_gestureTarget=null;}
-            else{_brightness=Math.Clamp(_brightness-dy/Math.Max(1,videoHitArea.ActualHeight),0.2,1);brightnessShade.Opacity=1-_brightness;gestureHint.Text=$"亮度 {_brightness*100:0}%";_gestureTarget=null;}
+            else{_brightness=Math.Clamp(_gestureBrightness-dy/Math.Max(1,videoHitArea.ActualHeight),0.2,1);brightnessShade.Opacity=1-_brightness;gestureHint.Text=$"亮度 {_brightness*100:0}%";_gestureTarget=null;}
         }
         private TimeSpan? _gestureTarget;
         private double _brightness=1;
@@ -1403,12 +1407,12 @@ namespace Win115.Views
         private static string QualityName(OpenVideoPlayDTO.VideoUrlItemDTO q)=>q.Title??((q.DefinitionN??q.Definition) switch{100=>"原画",5=>"4K",4=>"1080P",3=>"超清",2=>"高清",1=>"标清",_=>"自动"});
         private async void Quality_Click(object sender,RoutedEventArgs e)
         {
-            if(_qualityChanging||_isClosed||sender is not MenuFlyoutItem{Tag:OpenVideoPlayDTO.VideoUrlItemDTO q}||string.IsNullOrWhiteSpace(q.Url)||sc.MediaPlayer is null)return;
+            if(_qualityChanging||_isClosed||_viewModel.IsMediaLoading||sender is not MenuFlyoutItem{Tag:OpenVideoPlayDTO.VideoUrlItemDTO q}||string.IsNullOrWhiteSpace(q.Url)||sc.MediaPlayer is null)return;
             _qualityChanging=true;
             try{
                 var old=sc.MediaPlayer;var position=old.PlaybackSession.Position;_resumeAfterOpen=old.PlaybackSession.PlaybackState==MediaPlaybackState.Playing;
                 ReportPlaybackProgress();ResetProgressUi();DetachPlaybackEvents();old.Pause();old.Source=null;sc.SetMediaPlayer(null);old.Dispose();
-                EnsurePlaybackEvents();var player=sc.MediaPlayer!;player.AutoPlay=false;_pendingSeekSeconds=(long)position.TotalSeconds;sc.Source=MediaSource.CreateFromUri(new Uri(q.Url));qualityButton.Content=QualityName(q);
+                EnsurePlaybackEvents();var player=sc.MediaPlayer!;sc.AutoPlay=false;player.AutoPlay=false;_pendingSeekSeconds=(long)position.TotalSeconds;sc.Source=MediaSource.CreateFromUri(new Uri(q.Url));qualityButton.Content=QualityName(q);
             }catch{await ShowMessageBar("画质切换失败，请重试。","播放",InfoBarSeverity.Warning);}finally{_qualityChanging=false;}
         }
         internal void SetPlaylist(IEnumerable<MyFileItemModel> items,MyFileItemModel current)
@@ -1801,7 +1805,7 @@ namespace Win115.Views
             int sessionId = _playbackSessionId;
             DispatcherQueue.TryEnqueue(async () =>
             {
-                if (_isClosed || sessionId != _playbackSessionId)
+                if (_isClosed || sessionId != _playbackSessionId || !ReferenceEquals(sender,sc.MediaPlayer))
                 {
                     return;
                 }
@@ -1821,7 +1825,7 @@ namespace Win115.Views
             int sessionId = _playbackSessionId;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_isClosed || sessionId != _playbackSessionId)
+                if (_isClosed || sessionId != _playbackSessionId || !ReferenceEquals(sender,sc.MediaPlayer))
                 {
                     return;
                 }
