@@ -1,4 +1,4 @@
-name: Windows x64 build
+name: Windows x64 installer
 on:
   push:
     branches: [main]
@@ -17,11 +17,47 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - uses: microsoft/setup-msbuild@v2
-      - name: Restore and build Windows x64
-        run: msbuild Win115/Win115.csproj /restore /p:Configuration=Debug /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:WindowsPackageType=None /p:AppxPackageSigningEnabled=false /m
-      - name: Upload x64 build
+      - name: Publish self-contained Windows x64
+        shell: pwsh
+        run: |
+          $publish = Join-Path $env:GITHUB_WORKSPACE 'artifacts\publish'
+          msbuild Win115/Win115.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:WindowsPackageType=None /p:AppxPackageSigningEnabled=false /p:SelfContained=true /p:WindowsAppSDKSelfContained=true /p:PublishReadyToRun=false /p:PublishTrimmed=false /p:PublishSingleFile=false "/p:PublishDir=$publish\" /m
+          if ($LASTEXITCODE -ne 0) { throw "Publish failed: $LASTEXITCODE" }
+          if (!(Test-Path (Join-Path $publish 'Win115.exe'))) { throw 'Published Win115.exe not found' }
+      - name: Locate or install Inno Setup
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (!$iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (!$iscc) { throw 'Inno Setup compiler missing' }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+      - name: Build installable EXE
+        shell: pwsh
+        run: |
+          $version = (Get-Content .version -Raw).Trim()
+          $publish = Join-Path $env:GITHUB_WORKSPACE 'artifacts\publish'
+          $output = Join-Path $env:GITHUB_WORKSPACE 'artifacts\installer'
+          New-Item -ItemType Directory -Force $output | Out-Null
+          & $env:ISCC "/DAppVersion=$version" "/DPublishDir=$publish" "/DOutputDir=$output" installer/Win115.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+          $exe = Join-Path $output 'Win115-Setup-x64.exe'
+          if (!(Test-Path $exe)) { throw 'Installer missing' }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Win115-Setup-x64.exe" | Set-Content (Join-Path $output 'SHA256.txt') -Encoding ascii
+          "### Win115 $version x64 installer" >> $env:GITHUB_STEP_SUMMARY
+          "Download Win115-x64-Installer (unsigned EXE + SHA256)." >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: Win115-x64-debug
-          path: Win115/bin/x64/Debug/
-          if-no-files-found: warn
+          name: Win115-x64-Installer
+          path: artifacts/installer/
+          if-no-files-found: error

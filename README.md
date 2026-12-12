@@ -114,6 +114,12 @@
 
 更多界面截图请参见 [`imgs`](./imgs) 目录。
 
+## Windows x64 独立安装包（Fork）
+
+在本仓库 [Actions → Windows x64 installer](https://github.com/yagay/Win115/actions/workflows/windows.yml) 下载构建成功的 `Win115-x64-Installer` artifact，解压后运行 `Win115-Setup-x64.exe`。
+
+安装包采用 Inno Setup，包含自包含 .NET 及 Windows App SDK 发布文件，默认安装到当前用户的 LocalAppData Programs 目录，不需要管理员权限；支持开始菜单、可选桌面快捷方式、覆盖更新和卸载。卸载不主动删除用户数据、历史任务或诊断日志。此独立安装包未进行 Authenticode 签名，并非 Microsoft Store 版本。
+
 ## 本地开发
 
 开发环境需要 Windows 10 1809 或更高版本、Visual Studio 2026（安装“.NET 桌面开发”和“Windows 应用 SDK”相关组件）以及 .NET 10 SDK。
